@@ -1,0 +1,74 @@
+import { spawn } from "node:child_process";
+
+function numeric(value, fallback) {
+  return Number.isFinite(Number(value)) ? Number(value) : fallback;
+}
+
+/** Convert little-endian float32 mono PCM into RMS/peak energy frames. */
+export function buildEnergyEnvelope(pcm, { sampleRate = 48_000, frameSamples = 480 } = {}) {
+  const rate = Math.max(1, Math.floor(numeric(sampleRate, 48_000)));
+  const size = Math.max(1, Math.floor(numeric(frameSamples, 480)));
+  const bytes = Buffer.isBuffer(pcm) ? pcm : Buffer.from(pcm ?? []);
+  const sampleCount = Math.floor(bytes.length / 4);
+  const envelope = [];
+  for (let start = 0; start + size <= sampleCount; start += size) {
+    let sumSquares = 0;
+    let peak = 0;
+    for (let index = 0; index < size; index += 1) {
+      const value = Math.max(-1, Math.min(1, bytes.readFloatLE((start + index) * 4)));
+      sumSquares += value * value;
+      peak = Math.max(peak, Math.abs(value));
+    }
+    envelope.push({
+      rms: Math.sqrt(sumSquares / size),
+      peak,
+      startSample: start,
+      startSec: Number((start / rate).toFixed(9)),
+    });
+  }
+  return { sampleRate: rate, frameSamples: size, frameSec: size / rate, sampleCount, durationSec: sampleCount / rate, envelope };
+}
+
+/** Decode an audio asset with ffmpeg without blocking the HTTP request. */
+export function decodeAudioEnvelope(file, options = {}) {
+  const ffmpegPath = options.ffmpegPath ?? "ffmpeg";
+  const sampleRate = Math.max(1, Math.floor(numeric(options.sampleRate, 48_000)));
+  const frameSamples = Math.max(1, Math.floor(numeric(options.frameSamples, 480)));
+  const maxSeconds = Math.max(1, numeric(options.maxSeconds, 15 * 60));
+  const maxBytes = Math.ceil(maxSeconds * sampleRate * 4);
+  const timeoutMs = Math.max(1_000, Math.floor(numeric(options.timeoutMs, 120_000)));
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(ffmpegPath, ["-v", "error", "-i", file, "-f", "f32le", "-ac", "1", "-ar", String(sampleRate), "pipe:1"], { stdio: ["ignore", "pipe", "pipe"] });
+    const chunks = [];
+    let total = 0;
+    let stderr = "";
+    let settled = false;
+    const finish = (error, value) => { if (settled) return; settled = true; clearTimeout(timer); error ? reject(error) : resolve(value); };
+    const timer = setTimeout(() => { child.kill("SIGKILL"); const error = new Error("ffmpeg_timeout"); error.retryable = true; finish(error); }, timeoutMs);
+    child.stdout.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        child.kill("SIGKILL");
+        const error = new Error("decoded_audio_too_long");
+        error.fatal = true;
+        finish(error);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    child.stderr.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-500); });
+    child.on("error", (error) => { error.code = error.code === "ENOENT" ? "ffmpeg_not_found" : error.code; finish(error); });
+    child.on("close", (code, signal) => {
+      if (settled) return;
+      if (code !== 0) {
+        const error = new Error(signal ? "ffmpeg_killed" : "ffmpeg_failed");
+        error.fatal = !signal;
+        error.detail = stderr;
+        finish(error);
+        return;
+      }
+      finish(null, buildEnergyEnvelope(Buffer.concat(chunks), { sampleRate, frameSamples }));
+    });
+  });
+}
