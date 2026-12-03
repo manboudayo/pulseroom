@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 const csv = (value) => String(value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
 const intEnv = (env, name, fallback) => { const value = Number(env[name]); return Number.isFinite(value) && value > 0 ? value : fallback; };
+const isSameOriginMode = (env) => env.PULSEROOM_SAME_ORIGIN === "1";
 
 export const ASSET_KINDS = new Set(["audio", "image", "lyrics", "analysis", "other"]);
 export const STEM_PARTS = new Set(["mix", "vocal", "drums", "bass", "guitar", "piano", "synth", "strings", "other"]);
@@ -19,6 +20,7 @@ export function loadConfig(env = process.env) {
     dataFile: env.PULSEROOM_DATA_FILE ?? join(process.cwd(), "server", "data", "pulseroom.json"),
     allowedEmails,
     allowedOrigins: new Set(csv(env.PULSEROOM_ALLOWED_ORIGINS)),
+    sameOrigin: isSameOriginMode(env),
     authSecret,
     devLoginCode: env.PULSEROOM_DEV_LOGIN_CODE ?? "",
     authEnabled,
@@ -41,7 +43,8 @@ export function productionProblems(config) {
   if (!config.isProduction) return [];
   const problems = [];
   if (!config.authEnabled) problems.push("PULSEROOM_ALLOWED_EMAILS と 32文字以上の PULSEROOM_AUTH_SECRET が必要です");
-  if (config.allowedOrigins.size === 0) problems.push("PULSEROOM_ALLOWED_ORIGINS(FrontendのOrigin)が必要です");
+  const needsOriginAllowlist = config.allowedOrigins.size === 0 && !config.sameOrigin;
+  if (needsOriginAllowlist) problems.push("PULSEROOM_ALLOWED_ORIGINS(FrontendのOrigin)が必要です（同一Origin構成ではPULSEROOM_SAME_ORIGIN=1を設定）");
   if (config.devLoginCode.length < 12) problems.push("PULSEROOM_DEV_LOGIN_CODE は12文字以上にしてください(本番ではメール/OAuthへ置き換える前提の暫定値)");
   return problems;
 }

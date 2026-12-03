@@ -215,6 +215,22 @@ test("production mode refuses to start without auth/origins", async () => {
   assert.equal(code, 1);
 });
 
+test("production same-origin mode starts without a CORS allowlist", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pulseroom-production-"));
+  const { proc, base: b } = await startServer({
+    PULSEROOM_ENV: "production",
+    PULSEROOM_SAME_ORIGIN: "1",
+    PULSEROOM_ALLOWED_EMAILS: EMAIL,
+    PULSEROOM_AUTH_SECRET: "b".repeat(40),
+    PULSEROOM_DEV_LOGIN_CODE: CODE,
+    PULSEROOM_DATA_FILE: join(dir, "p.json"),
+  });
+  try {
+    assert.equal((await fetch(`${b}/api/health`)).status, 200);
+    assert.equal((await fetch(`${b}/api/health`, { headers: { origin: "https://unexpected.example.com" } })).headers.get("access-control-allow-origin"), null);
+  } finally { proc.kill(); await rm(dir, { recursive: true, force: true }); }
+});
+
 test("signed URL expires", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pulseroom-ttl-"));
   const { proc, base: b } = await startServer({ PULSEROOM_DATA_FILE: join(dir, "p.json"), PULSEROOM_SIGNED_URL_TTL_SEC: "1" });

@@ -9,6 +9,7 @@ COPY server ./server
 
 ENV NODE_ENV=production \
     PULSEROOM_ENV=production \
+    PULSEROOM_SAME_ORIGIN=1 \
     PULSEROOM_API_PORT=3000
 EXPOSE 3000
 

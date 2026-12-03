@@ -2,7 +2,7 @@
 
 ## Backend / access
 
-- [x] PulseRoom専用のWebDevプロジェクトを作成・接続する（owner限定。Managed Git checkpointは環境EPERMで未完了）
+- [x] PulseRoom専用のWebDevプロジェクトを作成・接続する（owner限定。非OneDrive作業コピーでManaged Git checkpoint保存済み）
 - [ ] SlotScopeのプロジェクト、公開URL、ソースを変更しない
 - [x] Frontend/APIを同一Origin hybrid routingへ整理し、Vite開発proxyとAPI container契約を追加する
 - [ ] Manus OAuthまたはメール送信ログインを本番接続する

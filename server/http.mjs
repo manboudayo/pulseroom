@@ -1,16 +1,20 @@
 // HTTP helpers shared by all routes. No business logic here.
 
-export function createHeaders(config) {
-  function corsHeaders(request) {
-    const headers = { vary: "Origin" };
-    const origin = request.headers.origin;
-    if (config.allowedOrigins.size === 0) { if (!config.isProduction) headers["access-control-allow-origin"] = "*"; }
-    else if (origin && config.allowedOrigins.has(origin)) headers["access-control-allow-origin"] = origin;
-    return headers;
+function corsHeaders(config, request) {
+  const headers = { vary: "Origin" };
+  const origin = request.headers.origin;
+  if (config.allowedOrigins.size === 0) {
+    if (!config.isProduction && !config.sameOrigin) headers["access-control-allow-origin"] = "*";
+  } else if (origin && config.allowedOrigins.has(origin)) {
+    headers["access-control-allow-origin"] = origin;
   }
+  return headers;
+}
+
+export function createHeaders(config) {
   return function baseHeaders(request) {
     const headers = {
-      ...corsHeaders(request),
+      ...corsHeaders(config, request),
       "access-control-expose-headers": "content-length, content-range, accept-ranges",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",

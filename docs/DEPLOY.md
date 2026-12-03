@@ -25,11 +25,13 @@ export PULSEROOM_ENV=production
 export PULSEROOM_ALLOWED_EMAILS="you@example.com"
 export PULSEROOM_AUTH_SECRET="$(openssl rand -hex 32)"
 export PULSEROOM_DEV_LOGIN_CODE="12文字以上のコード"
-export PULSEROOM_ALLOWED_ORIGINS="https://<WebDev公開Origin>"
+# 同一Origin hybrid公開ではDockerfileのPULSEROOM_SAME_ORIGIN=1を使用するため、通常は不要
+# 外部OriginからAPIを呼ぶ場合だけ、公開Originを完全一致で指定する
+# export PULSEROOM_ALLOWED_ORIGINS="https://<WebDev公開Origin>"
 export PULSEROOM_TRUST_PROXY=1
 ```
 
-WebDevのsecret管理へ登録し、サイトvisibilityはownerまたはteam_onlyを維持します。`PULSEROOM_ALLOWED_ORIGINS`は同一Origin構成では公開サイトOriginだけを指定します。
+WebDevのsecret管理へ登録し、サイトvisibilityはownerまたはteam_onlyを維持します。Dockerfileは同一Originモードを有効化し、外部Originを許可する場合だけ`PULSEROOM_ALLOWED_ORIGINS`を追加します。
 
 `PULSEROOM_PUBLIC_API_URL`を設定する場合は、サイトの同一Originを指定します。
 
