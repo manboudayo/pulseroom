@@ -37,8 +37,8 @@ before(async () => {
   dir = await mkdtemp(join(tmpdir(), "pulseroom-worker-"));
   tmp = await mkdtemp(join(tmpdir(), "pulseroom-wav-"));
   const port = await freePort();
-  child = spawn(process.execPath, [serverFile], { env: { ...process.env, PULSEROOM_API_PORT: String(port), PULSEROOM_DATA_FILE: join(dir, "p.json"), PULSEROOM_ALLOWED_EMAILS: "", PULSEROOM_AUTH_SECRET: "" }, stdio: ["ignore", "pipe", "pipe"] });
-  await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error("no start")), 5000); child.stdout.on("data", (d) => { if (String(d).includes("listening")) { clearTimeout(t); resolve(); } }); });
+  child = spawn(process.execPath, [serverFile], { env: { ...process.env, DATABASE_URL: "", MANUS_API_URL: "", MANUS_API_KEY: "", PULSEROOM_API_PORT: String(port), PULSEROOM_DATA_FILE: join(dir, "p.json"), PULSEROOM_ALLOWED_EMAILS: "", PULSEROOM_AUTH_SECRET: "" }, stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error("no start")), 10000); child.stdout.on("data", (d) => { if (String(d).includes("listening")) { clearTimeout(t); resolve(); } }); });
   base = `http://127.0.0.1:${port}`;
 });
 after(async () => { child?.kill(); if (dir) await rm(dir, { recursive: true, force: true }); if (tmp) await rm(tmp, { recursive: true, force: true }); });

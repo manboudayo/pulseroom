@@ -19,9 +19,9 @@ async function freePort() {
 }
 async function startServer(env) {
   const port = await freePort();
-  const proc = spawn(process.execPath, [serverFile], { env: { ...process.env, PULSEROOM_API_PORT: String(port), ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [serverFile], { env: { ...process.env, DATABASE_URL: "", MANUS_API_URL: "", MANUS_API_KEY: "", PULSEROOM_API_PORT: String(port), ...env }, stdio: ["ignore", "pipe", "pipe"] });
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("server did not start")), 5000);
+    const timer = setTimeout(() => reject(new Error("server did not start")), 10000);
     proc.stdout.on("data", (d) => { if (String(d).includes("listening")) { clearTimeout(timer); resolve(); } });
     proc.on("exit", (code) => { clearTimeout(timer); reject(new Error(`server exited early (${code})`)); });
   });

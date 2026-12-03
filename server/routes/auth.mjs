@@ -1,10 +1,10 @@
 import { badRequest, readJson, sendJson } from "../http.mjs";
 import { safeEqual } from "../auth.mjs";
 
-export function createAuthRoutes({ config, auth }) {
+export function createAuthRoutes({ config, auth, store, storage }) {
   return async function handleAuthRoutes(request, response, url) {
     if (request.method === "GET" && url.pathname === "/api/health") {
-      sendJson(response, 200, { ok: true, service: "pulseroom-api", auth: config.authEnabled ? "allowlist" : "not-configured", time: new Date().toISOString() });
+      sendJson(response, 200, { ok: true, service: "pulseroom-api", auth: config.authEnabled ? "allowlist" : "not-configured", store: store?.kind ?? "json", storage: storage?.kind ?? "local", time: new Date().toISOString() });
       return true;
     }
     if (request.method === "GET" && url.pathname === "/api/auth/status") {

@@ -7,11 +7,12 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3001",
     "api": "node server/index.mjs",
-    "test:api": "node --test server/test/unit.test.mjs server/test/api.test.mjs server/test/worker.test.mjs server/test/youtube.test.mjs server/test/rhythm-analysis.test.mjs",
+    "test:api": "node --test server/test/unit.test.mjs server/test/api.test.mjs server/test/worker.test.mjs server/test/youtube.test.mjs server/test/rhythm-analysis.test.mjs server/test/persistence.test.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3001"
   },
   "dependencies": {
+    "mysql2": "^3.26.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

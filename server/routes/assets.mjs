@@ -36,15 +36,15 @@ export function createAssetRoutes({ config, store, storage, auth }) {
       }
       const name = safeFileName(decodedName);
       const storageKey = storage.keyFor(song.id, assetId, name);
+      const mimeType = String(request.headers["content-type"] || "application/octet-stream").slice(0, 100);
       let stored;
-      try { stored = await storage.put(storageKey, request, limit); }
+      try { stored = await storage.put(storageKey, request, limit, mimeType); }
       catch (error) {
         if (error instanceof Error && error.message === "file_too_large") { tooLarge(); return; }
         sendJson(response, 400, { error: "invalid_binary" }); return;
       }
       if (stored.bytes === 0) { await storage.remove(storageKey); badRequest(response, "ファイルが空です"); return; }
 
-      const mimeType = String(request.headers["content-type"] || "application/octet-stream").slice(0, 100);
       const asset = { id: assetId, name, kind, mimeType, bytes: stored.bytes, storageKey, part: part || undefined, createdAt: new Date().toISOString() };
       const prevStems = song.stems;
       const prevAssets = song.assets;

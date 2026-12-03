@@ -11,8 +11,9 @@
 - [x] フロントエンドから曲メタデータ・歌詞・コード・楽器編成・手動補正をAPIへ自動同期する
 - [x] ページ再読み込み後にサーバー保存済みの音源・ステム・資料の署名URLを自動復元する
 - [ ] Manus OAuthまたはメール送信ログインを本番接続する
-- [ ] JSONファイル永続化（`server/store.mjs`）をManaged Database（SQLite/Postgres等）へ移行する
-- [ ] private storageを本番のオブジェクトストレージ（またはWebDev private storage）へ置き換える（`server/storage.mjs` のインターフェースを差し替える）
+- [x] Managed Database（MySQL / `DATABASE_URL`）永続ストアを実装する（`server/mysql-store.mjs`、340秒アイドル切断対策・冪等マイグレーション・ローカルJSONフォールバック）
+- [x] Manus Private Object Storage（`private/*` presign PUT/GET・オンデマンドmaterialize・`Cache-Control: no-store` 302署名配信）を実装する（`server/storage.mjs`, `server/routes/files.mjs`, `server/worker.mjs`）
+- [x] ユーザー歌詞・曲メタデータ・手動補正をManaged DBへ永続保存する
 
 ## Analysis jobs
 
@@ -37,7 +38,6 @@
 - [x] 次行歌詞・次コード表示、常設ミニトランスポート、PCキーボードショートカットを実装する
 - [x] PNG、画像、テキスト、解析JSONを曲ごとの資料として保存・サムネイル/モーダルプレビュー・削除する
 - [x] 歌詞タイムテーブルの「現在再生時刻をセット（今）」打刻ボタンとコードイベント追加・削除を実装する
-- [ ] ユーザー歌詞を正本としてManaged DBへ永続保存する（現在はJSONストア保存）
 - [ ] 音声文字起こし／forced alignmentを歌詞タイミング候補生成専用として接続する
 - [ ] 自動コード推定モデルを解析ジョブへ接続する
 - [ ] マイク入力からのリアルタイム拍追従アルゴリズムを実装する（現在は入力レベルメーター表示まで）

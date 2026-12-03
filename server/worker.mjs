@@ -72,8 +72,18 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
       const main = targets.find((target) => target.label === "main")?.asset;
       if (!main) throw fatal("no_audio_asset", "解析できる音源がアップロードされていません");
       const results = {};
+      const materialized = new Map();
+      const resolveLocalPath = async (storageKey) => {
+        if (materialized.has(storageKey)) return materialized.get(storageKey).path;
+        const handle = typeof storage.materialize === "function"
+          ? await storage.materialize(storageKey)
+          : { path: storage.absolutePath(storageKey), cleanup: async () => undefined };
+        materialized.set(storageKey, handle);
+        return handle.path;
+      };
       for (const [index, target] of targets.entries()) {
-        results[target.label] = { assetId: target.asset.id, ...summarize(await probe(ffprobePath, storage.absolutePath(target.asset.storageKey))) };
+        const localPath = await resolveLocalPath(target.asset.storageKey);
+        results[target.label] = { assetId: target.asset.id, ...summarize(await probe(ffprobePath, localPath)) };
         if (!alive(job, song)) return;
         await update(job, { progress: Math.round(5 + (90 * (index + 1)) / targets.length) });
       }
@@ -91,7 +101,8 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
       const featureSources = {};
       const fineRhythmSources = [];
       for (const target of targets) {
-        const decoded = await decodeAudioEnvelope(storage.absolutePath(target.asset.storageKey), { ffmpegPath, sampleRate: 48_000, frameSamples: 480, maxSeconds: 15 * 60 });
+        const localPath = await resolveLocalPath(target.asset.storageKey);
+        const decoded = await decodeAudioEnvelope(localPath, { ffmpegPath, sampleRate: 48_000, frameSamples: 480, maxSeconds: 15 * 60 });
         fineRhythmSources.push({ label: target.label, envelope: decoded.envelope, frameSec: decoded.frameSec });
         const coarse = downsampleEnvelope(decoded.envelope, 10);
         featureSources[target.label] = {

@@ -20,6 +20,21 @@ export function createFileRoutes({ store, storage, auth }) {
     const song = store.data.songs.find((item) => item.id === grant.songId);
     const asset = song ? findAsset(song, grant.assetId) : null;
     if (!asset?.storageKey) { notFound(response); return; }
+    if (typeof storage.presignedGetUrl === "function") {
+      try {
+        const signedUrl = await storage.presignedGetUrl(asset.storageKey, 300);
+        response.writeHead(302, {
+          ...response.pulseHeaders,
+          location: signedUrl,
+          "cache-control": "private, no-store",
+        });
+        response.end();
+        return;
+      } catch {
+        notFound(response);
+        return;
+      }
+    }
     let size;
     try { size = await storage.size(asset.storageKey); } catch { notFound(response); return; }
     const mime = String(asset.mimeType ?? "").toLowerCase().split(";")[0].trim();

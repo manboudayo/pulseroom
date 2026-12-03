@@ -94,9 +94,9 @@ export function createSongRoutes({ config, store, storage, worker, handleAssetRo
           const name = safeFileName(`youtube-${assetId}.${downloaded.fileName.split(".").pop() || "audio"}`);
           const storageKey = storage.keyFor(song.id, assetId, name);
           createdStorageKey = storageKey;
-          const stored = await storage.put(storageKey, createReadStream(downloaded.filePath), limit);
           const extension = name.split(".").pop()?.toLowerCase() ?? "";
           const mimeType = { mp3: "audio/mpeg", m4a: "audio/mp4", webm: "audio/webm", opus: "audio/ogg", ogg: "audio/ogg", wav: "audio/wav", flac: "audio/flac" }[extension] ?? "application/octet-stream";
+          const stored = await storage.put(storageKey, createReadStream(downloaded.filePath), limit, mimeType);
           const asset = { id: assetId, name, kind: "audio", mimeType, bytes: stored.bytes, storageKey, source: "youtube", sourceUrl: checked.url, createdAt: new Date().toISOString() };
           song.assets = [...(song.assets ?? []).filter((item) => item.source !== "youtube"), asset];
           song.youtubeUrl = checked.url;

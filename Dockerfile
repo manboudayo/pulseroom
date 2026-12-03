@@ -5,6 +5,9 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+COPY package.json pnpm-lock.yaml ./
+RUN npm install -g pnpm@11.25.0 \
+  && pnpm install --prod --frozen-lockfile
 COPY server ./server
 
 ENV NODE_ENV=production \

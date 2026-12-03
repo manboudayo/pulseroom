@@ -4,8 +4,8 @@ import { dirname } from "node:path";
 import { loadConfig, productionProblems } from "./config.mjs";
 import { createHeaders, notFound, sendJson } from "./http.mjs";
 import { createAuth } from "./auth.mjs";
-import { createStore } from "./store.mjs";
-import { createLocalStorage } from "./storage.mjs";
+import { createConfiguredStore } from "./store.mjs";
+import { createConfiguredStorage } from "./storage.mjs";
 import { createWorker } from "./worker.mjs";
 import { createAuthRoutes } from "./routes/auth.mjs";
 import { createFileRoutes } from "./routes/files.mjs";
@@ -19,8 +19,8 @@ if (problems.length > 0) { for (const problem of problems) console.error(`[confi
 
 const baseHeaders = createHeaders(config);
 const auth = createAuth(config);
-const store = createStore(config.dataFile);
-const storage = createLocalStorage(dirname(config.dataFile));
+const store = createConfiguredStore({ dataFile: config.dataFile, databaseUrl: config.databaseUrl });
+const storage = createConfiguredStorage({ rootDir: dirname(config.dataFile), manusApiUrl: config.manusApiUrl, manusApiKey: config.manusApiKey });
 const worker = createWorker({ getStore: () => store.data, persistStore: () => store.persist(), storage, ffprobePath: config.ffprobePath, ffmpegPath: config.ffmpegPath, maxAttempts: config.jobMaxAttempts });
 
 const ctx = { config, store, storage, auth, worker };
@@ -61,6 +61,14 @@ const server = createServer((request, response) => {
 });
 server.listen(config.port, config.host, () => {
   worker.kick();
-  console.log(`PulseRoom API listening on http://${config.host}:${config.port}${config.isProduction ? " (production)" : ""}`);
+  console.log(`PulseRoom API listening on http://${config.host}:${config.port}${config.isProduction ? " (production)" : ""} [store=${store.kind}, storage=${storage.kind}]`);
   console.log(config.authEnabled ? `Allowlist auth enabled for ${config.allowedEmails.size} configured email(s).` : "Allowlist auth is not configured; local development mode is active (bound to 127.0.0.1 only).");
 });
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => {
+    server.close(() => {
+      void store.close?.().finally(() => process.exit(0));
+    });
+  });
+}

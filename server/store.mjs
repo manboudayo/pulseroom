@@ -1,12 +1,14 @@
-// JSON-file persistence plus the shape of what the API exposes.
+// Persistence layer: Managed MySQL when DATABASE_URL is configured, JSON-file fallback for local/tests.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { createMySqlStore } from "./mysql-store.mjs";
 
 export function createStore(dataFile) {
   const data = { songs: [], jobs: [] };
   let writeQueue = Promise.resolve();
 
   return {
+    kind: "json",
     data,
     async load() {
       try {
@@ -26,7 +28,17 @@ export function createStore(dataFile) {
       });
       return writeQueue;
     },
+    async close() {
+      await writeQueue.catch(() => undefined);
+    },
   };
+}
+
+export function createConfiguredStore({ dataFile, databaseUrl }) {
+  if (databaseUrl && String(databaseUrl).trim()) {
+    return createMySqlStore(String(databaseUrl).trim());
+  }
+  return createStore(dataFile);
 }
 
 // storageKey is a server-side path and must never leave the API.
