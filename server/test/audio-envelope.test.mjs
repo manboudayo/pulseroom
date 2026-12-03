@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -35,6 +35,23 @@ test("ffmpeg decoder returns mono 48kHz energy frames", opts, async () => {
     assert.ok(result.envelope.length >= 24);
     assert.ok(result.durationSec > 0.24 && result.durationSec < 0.26);
     assert.ok(result.envelope.every((frame) => frame.rms > 0 && frame.peak > 0));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("ffmpeg decoder preserves float32 samples across arbitrary stdout chunk boundaries", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pulseroom-envelope-chunks-"));
+  const fake = join(dir, "fake-ffmpeg");
+  const script = `#!${process.env.SHELL || "/bin/sh"}\nexec ${process.execPath} -e 'const b=Buffer.alloc(16); [1,-0.5,0.25,-0.25].forEach((v,i)=>b.writeFloatLE(v,i*4)); process.stdout.write(b.subarray(0,3)); setTimeout(()=>process.stdout.write(b.subarray(3,11)), 2); setTimeout(()=>process.stdout.write(b.subarray(11)), 4);'\n`;
+  try {
+    await writeFile(fake, script, "utf8");
+    await chmod(fake, 0o755);
+    const result = await decodeAudioEnvelope("unused", { ffmpegPath: fake, sampleRate: 8, frameSamples: 2, maxSeconds: 1 });
+    assert.equal(result.sampleCount, 4);
+    assert.equal(result.envelope.length, 2);
+    assert.ok(Math.abs(result.envelope[0].rms - Math.sqrt(0.625)) < 1e-9);
+    assert.equal(result.envelope[1].peak, 0.25);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

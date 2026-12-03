@@ -36,26 +36,55 @@ export function decodeAudioEnvelope(file, options = {}) {
   const frameSamples = Math.max(1, Math.floor(numeric(options.frameSamples, 480)));
   const maxSeconds = Math.max(1, numeric(options.maxSeconds, 15 * 60));
   const maxBytes = Math.ceil(maxSeconds * sampleRate * 4);
+  const maxSamples = Math.floor(maxSeconds * sampleRate);
   const timeoutMs = Math.max(1_000, Math.floor(numeric(options.timeoutMs, 120_000)));
 
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath, ["-v", "error", "-i", file, "-f", "f32le", "-ac", "1", "-ar", String(sampleRate), "pipe:1"], { stdio: ["ignore", "pipe", "pipe"] });
-    const chunks = [];
+    const envelope = [];
+    let carry = Buffer.alloc(0);
     let total = 0;
+    let sampleCount = 0;
+    let frameCount = 0;
+    let sumSquares = 0;
+    let peak = 0;
     let stderr = "";
     let settled = false;
     const finish = (error, value) => { if (settled) return; settled = true; clearTimeout(timer); error ? reject(error) : resolve(value); };
     const timer = setTimeout(() => { child.kill("SIGKILL"); const error = new Error("ffmpeg_timeout"); error.retryable = true; finish(error); }, timeoutMs);
     child.stdout.on("data", (chunk) => {
       total += chunk.length;
-      if (total > maxBytes) {
+      if (total > maxBytes || sampleCount >= maxSamples) {
         child.kill("SIGKILL");
         const error = new Error("decoded_audio_too_long");
         error.fatal = true;
         finish(error);
         return;
       }
-      chunks.push(chunk);
+      const bytes = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+      const completeBytes = bytes.length - (bytes.length % 4);
+      for (let offset = 0; offset < completeBytes; offset += 4) {
+        if (sampleCount >= maxSamples) {
+          child.kill("SIGKILL");
+          const error = new Error("decoded_audio_too_long");
+          error.fatal = true;
+          finish(error);
+          return;
+        }
+        const value = Math.max(-1, Math.min(1, bytes.readFloatLE(offset)));
+        sumSquares += value * value;
+        peak = Math.max(peak, Math.abs(value));
+        sampleCount += 1;
+        frameCount += 1;
+        if (frameCount === frameSamples) {
+          const startSample = sampleCount - frameSamples;
+          envelope.push({ rms: Math.sqrt(sumSquares / frameSamples), peak, startSample, startSec: Number((startSample / sampleRate).toFixed(9)) });
+          frameCount = 0;
+          sumSquares = 0;
+          peak = 0;
+        }
+      }
+      carry = completeBytes === bytes.length ? Buffer.alloc(0) : Buffer.from(bytes.subarray(completeBytes));
     });
     child.stderr.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-500); });
     child.on("error", (error) => { error.code = error.code === "ENOENT" ? "ffmpeg_not_found" : error.code; finish(error); });
@@ -68,7 +97,13 @@ export function decodeAudioEnvelope(file, options = {}) {
         finish(error);
         return;
       }
-      finish(null, buildEnergyEnvelope(Buffer.concat(chunks), { sampleRate, frameSamples }));
+      if (carry.length !== 0) {
+        const error = new Error("ffmpeg_bad_pcm_alignment");
+        error.fatal = true;
+        finish(error);
+        return;
+      }
+      finish(null, { sampleRate, frameSamples, frameSec: frameSamples / sampleRate, sampleCount, durationSec: sampleCount / sampleRate, envelope });
     });
   });
 }
