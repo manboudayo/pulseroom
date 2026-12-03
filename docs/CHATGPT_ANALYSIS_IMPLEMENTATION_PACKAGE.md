@@ -1,11 +1,11 @@
 # PulseRoom 解析契約・実装パッケージ
 
-- 文書ID: \`CHATGPT_ANALYSIS_IMPLEMENTATION_PACKAGE\`
+- 文書ID: `CHATGPT_ANALYSIS_IMPLEMENTATION_PACKAGE`
 - 版: 1.0.0-proposal
 - 作成日: 2026-12-03
 - 対象: server側の音源特徴量、BPM/onset、tempo map、beat grid、10秒drift検証、複数ソース統合、歌詞・セクション非破壊
 - 位置づけ: Manus実装へ渡す包括設計・受け入れパッケージ。現行APIの実装済み仕様ではない。採用前にManusがレビューし、未確定事項を決定する。
-- 参照基準master: \`81408dbf97b92bfc43cec379f3daa38da70cf7b3\`（\`Adapt audio features for rhythm analysis\`）
+- 参照基準master: `81408dbf97b92bfc43cec379f3daa38da70cf7b3`（`Adapt audio features for rhythm analysis`）
 
 ## 0. この文書の読み方と結論
 
@@ -48,10 +48,10 @@
 
 次の既存資料を読み合わせた。
 
-- \`docs/CHATGPT_AUDIO_ANALYSIS_SPEC.md\`（branch: \`chatgpt/audio-analysis-spec\`）
-- \`docs/CHATGPT_ACCEPTANCE_TESTS.md\`（branch: \`chatgpt/audio-analysis-tests\`）
-- \`docs/CHATGPT_ANALYSIS_CONTRACT_PROPOSAL.md\`（branch: \`chatgpt/analysis-contract-proposal\`）
-- GitHub Issue #1のManusレビューコメント。特に、解析job・PCM基盤の現状と、2026-12-03の\`81408db\`先行実装報告。
+- `docs/CHATGPT_AUDIO_ANALYSIS_SPEC.md`（branch: `chatgpt/audio-analysis-spec`）
+- `docs/CHATGPT_ACCEPTANCE_TESTS.md`（branch: `chatgpt/audio-analysis-tests`）
+- `docs/CHATGPT_ANALYSIS_CONTRACT_PROPOSAL.md`（branch: `chatgpt/analysis-contract-proposal`）
+- GitHub Issue #1のManusレビューコメント。特に、解析job・PCM基盤の現状と、2026-12-03の`81408db`先行実装報告。
 
 これらのChatGPT仕様書はmasterに統合済みとは限らない。参照資料の存在を、実装済みAPIの証拠として扱わない。
 
@@ -59,77 +59,77 @@
 
 | 項目 | 参照masterで確認できた状態 |
 |---|---|
-| worker | \`server/worker.mjs\`。ffprobe metadata、FFmpeg envelope抽出まで |
-| PCM | \`server/audio-envelope.mjs\`。FFmpeg出力を48,000 Hz、mono、float32 little-endianとして処理 |
-| worker frame | workerが\`frameSamples: 4800\`を明示指定。48 kHzで0.1秒＝100 ms |
-| helper default | \`buildEnergyEnvelope/decodeAudioEnvelope\`のdefaultは480 samples＝10 ms。workerの実使用値とは異なる |
-| envelope | sourceごとに\`assetId\`、\`sampleRate\`、\`frameSamples\`、\`frameSec\`、\`sampleCount\`、\`durationSec\`、\`envelope[]\`。要素は\`rms\`、\`peak\`、\`startSample\` |
-| 現行features version | \`song.audioFeatures.version = 1\`、methodは\`ffmpeg-f32le-rms-peak\` |
+| worker | `server/worker.mjs`。ffprobe metadata、FFmpeg envelope抽出まで |
+| PCM | `server/audio-envelope.mjs`。FFmpeg出力を48,000 Hz、mono、float32 little-endianとして処理 |
+| worker frame | workerが`frameSamples: 4800`を明示指定。48 kHzで0.1秒＝100 ms |
+| helper default | `buildEnergyEnvelope/decodeAudioEnvelope`のdefaultは480 samples＝10 ms。workerの実使用値とは異なる |
+| envelope | sourceごとに`assetId`、`sampleRate`、`frameSamples`、`frameSec`、`sampleCount`、`durationSec`、`envelope[]`。要素は`rms`、`peak`、`startSample` |
+| 現行features version | `song.audioFeatures.version = 1`、methodは`ffmpeg-f32le-rms-peak` |
 | 末尾frame | frame長に満たない端数サンプルはenvelopeに出さないが、sampleCount/durationSecには含める |
-| rhythm primitives | \`server/rhythm-analysis.mjs\`にenvelope adapter、単純energy merge、自己相関候補、一定BPM beat grid、10秒窓の基本集計 |
+| rhythm primitives | `server/rhythm-analysis.mjs`にenvelope adapter、単純energy merge、自己相関候補、一定BPM beat grid、10秒窓の基本集計 |
 | worker接続 | rhythm primitivesはworkerの実音源解析・保存経路へ未接続 |
 | onset | 実onset抽出・onset-to-beat matchingは未実装 |
-| source merge | \`mergeEnergySources\`は配列index単位の重み付き平均。source offset・alignment confidence・品質・同一由来補正は未対応 |
-| window validation | 現行\`validateBeatWindows\`はgrid上の拍数・平均intervalを集計。実onset残差、MAD、drift slopeの検証ではない |
-| worker結果 | \`result.metadataOnly: true\`、\`featureEnvelope: true\`、\`pending\` stagesを返す。job succeededはmetadata/envelope処理の成功であり、BPM解析成功ではない |
-| job lifecycle | \`queued\`、\`running\`、\`succeeded\`、\`failed\`、\`superseded\` |
-| 入力世代 | \`analysisRevision\`、\`inputAssetIds\` snapshotと、保存直前の再検証がある |
-| song lyrics/sections | \`lyricsText\`、\`lyricLines\`、\`sections\`はsongに存在し、PATCHでユーザー編集可能。workerは現状これらを書き換えない |
+| source merge | `mergeEnergySources`は配列index単位の重み付き平均。source offset・alignment confidence・品質・同一由来補正は未対応 |
+| window validation | 現行`validateBeatWindows`はgrid上の拍数・平均intervalを集計。実onset残差、MAD、drift slopeの検証ではない |
+| worker結果 | `result.metadataOnly: true`、`featureEnvelope: true`、`pending` stagesを返す。job succeededはmetadata/envelope処理の成功であり、BPM解析成功ではない |
+| job lifecycle | `queued`、`running`、`succeeded`、`failed`、`superseded` |
+| 入力世代 | `analysisRevision`、`inputAssetIds` snapshotと、保存直前の再検証がある |
+| song lyrics/sections | `lyricsText`、`lyricLines`、`sections`はsongに存在し、PATCHでユーザー編集可能。workerは現状これらを書き換えない |
 | version/hash | lyrics revision/hash、analysis result schema version、onset/tempo algorithm versionは未導入 |
 
-Manus報告の検証結果（参照masterの先行実装）: server tests 42/42、\`pnpm build\`成功、server .mjs構文チェック成功、\`git diff --check\`成功。これはManusからの報告値であり、本書作成時にテストを再実行したという意味ではない。
+Manus報告の検証結果（参照masterの先行実装）: server tests 42/42、`pnpm build`成功、server .mjs構文チェック成功、`git diff --check`成功。これはManusからの報告値であり、本書作成時にテストを再実行したという意味ではない。
 
 ### 1.3 現行rhythm primitivesの重要な制約
 
-1. \`estimateTempoCandidates\`はenergy envelopeの自己相関候補を作る。onset strengthやspectral fluxを抽出していない。
-2. candidate scanのstepを0.01 BPMとしても、\`lagFrames = round((60 / bpm) / frameSec)\`で整数frameへ量子化される。frameSec=0.1の場合、近い複数BPMが同じlagを共有する。127.35 BPMは約0.47114秒周期で、100 ms envelopeでは約5 frameへ丸められ、周期分解能が粗い。
-3. \`mergeEnergySources\`はsourceの配列indexを同じ時刻として扱い、異なるdurationは最大長へ延長する。offsetやsource clockの整列はしない。
-4. \`validateBeatWindows\`は予測beat grid自体の平均intervalを出す。観測onsetとの残差・driftは計算していない。
-5. 現行窓処理は最終窓で\`timeSec <= duration\`を許す分岐がある。正式契約は全窓を半開区間に統一し、durationちょうどのeventを音源内eventとして扱うかは別の入力境界規則で明示する。窓所属は常に\`startSec <= t < endSec\`とする。
-6. \`buildBeatGrid\`は一定BPMの連続グリッド生成用で、tempoMap segment・局所tempo変化の積分には未対応。durationちょうどのbeatを含めるかも、正式契約で一貫させる必要がある。
-7. FFmpegの\`-ac 1\`によりmono化するが、L/R個別診断や逆相相殺の検出を保存していない。
+1. `estimateTempoCandidates`はenergy envelopeの自己相関候補を作る。onset strengthやspectral fluxを抽出していない。
+2. candidate scanのstepを0.01 BPMとしても、`lagFrames = round((60 / bpm) / frameSec)`で整数frameへ量子化される。frameSec=0.1の場合、近い複数BPMが同じlagを共有する。127.35 BPMは約0.47114秒周期で、100 ms envelopeでは約5 frameへ丸められ、周期分解能が粗い。
+3. `mergeEnergySources`はsourceの配列indexを同じ時刻として扱い、異なるdurationは最大長へ延長する。offsetやsource clockの整列はしない。
+4. `validateBeatWindows`は予測beat grid自体の平均intervalを出す。観測onsetとの残差・driftは計算していない。
+5. 現行窓処理は最終窓で`timeSec <= duration`を許す分岐がある。正式契約は全窓を半開区間に統一し、durationちょうどのeventを音源内eventとして扱うかは別の入力境界規則で明示する。窓所属は常に`startSec <= t < endSec`とする。
+6. `buildBeatGrid`は一定BPMの連続グリッド生成用で、tempoMap segment・局所tempo変化の積分には未対応。durationちょうどのbeatを含めるかも、正式契約で一貫させる必要がある。
+7. FFmpegの`-ac 1`によりmono化するが、L/R個別診断や逆相相殺の検出を保存していない。
 8. PCMサンプルは[-1,1]へclampされるが、clamp前のclipping count/rateを保持していない。NaN/Infを明示的に検出・診断する処理も不足している。
 
 ## 2. 正式な解析結果契約（提案）
 
 ### 2.1 正規のroot object
 
-解析結果は1回の実行ごとに不変のsnapshotとして扱う。既存の\`song.audioMeta\`、\`song.audioFeatures\`、\`song.rhythm\`、job responseを一度に置き換えない。新しいresult objectを追加する場合は、song直下かanalysis history storeかをManusが決定する。いずれの場合もanalysisId・analysisRevision・inputAssetIdsを保持する。
+解析結果は1回の実行ごとに不変のsnapshotとして扱う。既存の`song.audioMeta`、`song.audioFeatures`、`song.rhythm`、job responseを一度に置き換えない。新しいresult objectを追加する場合は、song直下かanalysis history storeかをManusが決定する。いずれの場合もanalysisId・analysisRevision・inputAssetIdsを保持する。
 
 推奨root fields:
 
 | Field | Type | 意味 |
 |---|---|---|
-| \`schemaVersion\` | string | JSON構造version。例\`1.0.0\` |
-| \`analysisId\` | string | 解析実行固有ID |
-| \`analysisRevision\` | integer | songの入力世代。現行世代管理と一致 |
-| \`inputAssetIds\` | string[] | main audioと採用した確認済みstemのsnapshot |
-| \`source\` | object | content hash、duration、sample rate、channel情報 |
-| \`algorithmVersion\` | string | onset/tempo推定アルゴリズムversion |
-| \`configVersion\` | string | 閾値・窓長・feature config version |
-| \`createdAt\` | ISO-8601 string | 解析開始/生成時刻 |
-| \`tempo\` | object | 自動BPM候補とユーザー選択値 |
-| \`tempoMap\` | object | 局所tempo segments |
-| \`onsets\` | object | source別の観測onset |
-| \`beatGrid\` | object | 連続した予測beatと観測根拠 |
-| \`windowValidation\` | object | 10秒windowごとのdrift診断 |
-| \`quality\` | object | 機能別status、overall、warnings |
-| \`lyricTranscription\` | object | 将来の自動文字起こし候補。未実装なら明示status |
-| \`lyricAlignment\` | object | ユーザー歌詞に対する自動timestamp候補 |
-| \`sectionDetection\` | object | 自動section候補 |
+| `schemaVersion` | string | JSON構造version。例`1.0.0` |
+| `analysisId` | string | 解析実行固有ID |
+| `analysisRevision` | integer | songの入力世代。現行世代管理と一致 |
+| `inputAssetIds` | string[] | main audioと採用した確認済みstemのsnapshot |
+| `source` | object | content hash、duration、sample rate、channel情報 |
+| `algorithmVersion` | string | onset/tempo推定アルゴリズムversion |
+| `configVersion` | string | 閾値・窓長・feature config version |
+| `createdAt` | ISO-8601 string | 解析開始/生成時刻 |
+| `tempo` | object | 自動BPM候補とユーザー選択値 |
+| `tempoMap` | object | 局所tempo segments |
+| `onsets` | object | source別の観測onset |
+| `beatGrid` | object | 連続した予測beatと観測根拠 |
+| `windowValidation` | object | 10秒windowごとのdrift診断 |
+| `quality` | object | 機能別status、overall、warnings |
+| `lyricTranscription` | object | 将来の自動文字起こし候補。未実装なら明示status |
+| `lyricAlignment` | object | ユーザー歌詞に対する自動timestamp候補 |
+| `sectionDetection` | object | 自動section候補 |
 
 ### 2.2 tempo / bpm / selectedBpm
 
 正規名と意味:
 
-- \`tempo.bpm\`: 自動推定による代表BPM。自動候補が十分に一意なときだけ数値を入れる。半/倍テンポ曖昧性が解消しない場合は\`null\`。
-- \`tempo.selectedBpm\`: ユーザーが明示的に選択・確定したBPM。自動推定値とは別のユーザー所有値。未選択なら\`null\`。
-- \`tempo.candidates[]\`: 自動推定候補を順位・score・半/倍関係・根拠とともに保持する。
-- \`tempo.ambiguity\`: \`none\`、\`half_double\`、\`multiple_candidates\`、\`unknown\`。
-- \`tempo.unit\`: \`quarter_bpm\`。別の拍単位を使う場合はunitを明示し、単なるBPM数値だけにしない。
-- \`tempo.origin\`: 自動値は\`auto\`、ユーザー確定値は\`user\`、外部importは\`imported\`。
+- `tempo.bpm`: 自動推定による代表BPM。自動候補が十分に一意なときだけ数値を入れる。半/倍テンポ曖昧性が解消しない場合は`null`。
+- `tempo.selectedBpm`: ユーザーが明示的に選択・確定したBPM。自動推定値とは別のユーザー所有値。未選択なら`null`。
+- `tempo.candidates[]`: 自動推定候補を順位・score・半/倍関係・根拠とともに保持する。
+- `tempo.ambiguity`: `none`、`half_double`、`multiple_candidates`、`unknown`。
+- `tempo.unit`: `quarter_bpm`。別の拍単位を使う場合はunitを明示し、単なるBPM数値だけにしない。
+- `tempo.origin`: 自動値は`auto`、ユーザー確定値は`user`、外部importは`imported`。
 
-\`selectedBpm\`は自動解析で上書きしてはいけない。推奨保存場所は、解析snapshotとは別のユーザー所有設定領域。既存\`song.rhythm\`の意味が未確認のまま流用しない。APIの読み取りDTOで\`tempo.selectedBpm\`として投影してよいが、解析履歴の再生成で失われないようにする。
+`selectedBpm`は自動解析で上書きしてはいけない。推奨保存場所は、解析snapshotとは別のユーザー所有設定領域。既存`song.rhythm`の意味が未確認のまま流用しない。APIの読み取りDTOで`tempo.selectedBpm`として投影してよいが、解析履歴の再生成で失われないようにする。
 
 UIで有効tempoを選ぶ規則は、ユーザー選択値が存在し有効ならselectedBpm、それ以外はstatusとambiguityを確認した上で自動bpmを使う。nullを0、120、前回値で代用しない。
 
@@ -139,38 +139,38 @@ UIで有効tempoを選ぶ規則は、ユーザー選択値が存在し有効な�
 - 推定処理の内部値はIEEE-754 double相当で保持する。JSON stringifyで表現可能な値をそのまま保存し、固定桁丸めを前段で行わない。
 - 受け入れ目標の0.05 BPM以内を検証するため、少なくとも小数第3位までの値を保持可能にする。より多くの桁を得た場合に切り捨てる必要はない。
 - 表示は小数第2位を標準とし、必要に応じて小数第1位等へUI丸めしてよい。表示丸め値を保存値へ戻さない。
-- 未確定値は\`null\`。0は無効値として扱う。
+- 未確定値は`null`。0は無効値として扱う。
 - 候補scoreはalgorithmVersionごとの尺度。異なるversionのscoreを無条件比較しない。
 
 ### 2.4 半テンポ・倍テンポ
 
 候補関係は候補配列に残す。80 BPMと160 BPMの候補が拮抗し、追加証拠がない場合:
 
-- \`tempo.bpm = null\`
-- \`tempo.selectedBpm = null\`（ユーザー選択前）
-- \`tempo.ambiguity = "half_double"\`
-- \`tempo.status = "low_confidence"\`
-- \`quality.needsReviewReasons\`に曖昧性理由を入れる。
+- `tempo.bpm = null`
+- `tempo.selectedBpm = null`（ユーザー選択前）
+- `tempo.ambiguity = "half_double"`
+- `tempo.status = "low_confidence"`
+- `quality.needsReviewReasons`に曖昧性理由を入れる。
 
 ユーザーが選んだ後も候補・score・ambiguityの元記録を消さない。追加のベース/コード変化・フレーズ構造・ユーザー既知BPM等が明確に片方を支持する場合は、自動bpmを採用してよいが、根拠sourceを記録する。一般的なジャンル慣習や「曲らしいテンポ」で決めない。
 
 ### 2.5 tempoMap
 
-- \`segments[]\`を音源先頭基準の秒で表す。
-- 各segmentの区間は\`[startSec, endSec)\`。
-- 必須: \`id\`、\`startSec\`、\`endSec\`、\`startBeatPosition\`、\`bpmStart\`、\`bpmEnd\`、\`curve\`、\`confidence\`、\`origin\`。
-- \`curve\`: 初期実装では\`constant\`と\`linear\`。未対応のcurveを黙ってconstantへ変換しない。
-- \`startBeatPosition\`は連続値。拍番号を整数へ無理に合わせない。
+- `segments[]`を音源先頭基準の秒で表す。
+- 各segmentの区間は`[startSec, endSec)`。
+- 必須: `id`、`startSec`、`endSec`、`startBeatPosition`、`bpmStart`、`bpmEnd`、`curve`、`confidence`、`origin`。
+- `curve`: 初期実装では`constant`と`linear`。未対応のcurveを黙ってconstantへ変換しない。
+- `startBeatPosition`は連続値。拍番号を整数へ無理に合わせない。
 - 隣接segmentのbeatPositionは境界で連続する。
-- 拍子が未確定なら\`meter: null\`。4/4を暗黙に設定しない。
+- 拍子が未確定なら`meter: null`。4/4を暗黙に設定しない。
 
 constant segment:
 
-\`beatPosition(t) = startBeatPosition + (t - startSec) * bpm / 60\`
+`beatPosition(t) = startBeatPosition + (t - startSec) * bpm / 60`
 
-linear segmentで\`slope = (bpmEnd - bpmStart) / (endSec - startSec)\`:
+linear segmentで`slope = (bpmEnd - bpmStart) / (endSec - startSec)`:
 
-\`beatPosition(t) = startBeatPosition + (bpmStart * dt + 0.5 * slope * dt * dt) / 60\`
+`beatPosition(t) = startBeatPosition + (bpmStart * dt + 0.5 * slope * dt * dt) / 60`
 
 tempoMapの終端を音源durationより先へ延長しない。拍時刻の生成は各segmentの基準位置から直接計算し、逐次加算誤差を避ける。
 
@@ -180,56 +180,56 @@ onsetは「音源で実際に検出したイベント」であり、予測beat�
 
 必須フィールド:
 
-- \`onsetId\`
-- \`timeSec\`
-- \`sampleIndex\`
-- \`strength\`（algorithmVersion内で定義した非負値）
-- \`sourceId\`（main/stem asset identity）
-- \`band\`または\`featureType\`（例: low/mid/high/spectral_flux）
-- \`sourceOffsetSec\`
-- \`confidence\`
+- `onsetId`
+- `timeSec`
+- `sampleIndex`
+- `strength`（algorithmVersion内で定義した非負値）
+- `sourceId`（main/stem asset identity）
+- `band`または`featureType`（例: low/mid/high/spectral_flux）
+- `sourceOffsetSec`
+- `confidence`
 
 複数bandの同一イベントを統合する場合は元onset IDを保持し、重複統合の根拠を追跡可能にする。onset検出は拍検出と区別する。8分音符、ハイハット、ボーカル子音、装飾音をすべて拍頭として扱わない。
 
 ### 2.7 beatGrid
 
-- \`beatIndex\`: 0始まりの連続整数。
-- \`timeSec\`: 音源先頭基準のdouble秒。
-- \`sampleIndex\`: 指定sampleRate上の整数。
-- \`evidence\`: \`observed\`または\`interpolated\`。
-- \`confidence\`: 0〜1。
-- \`sourceIds\`: 観測根拠となったmix/stem ID。補間拍は空配列可。
-- \`beatPosition\`: tempoMapの連続拍位置を必要に応じて保存。
+- `beatIndex`: 0始まりの連続整数。
+- `timeSec`: 音源先頭基準のdouble秒。
+- `sampleIndex`: 指定sampleRate上の整数。
+- `evidence`: `observed`または`interpolated`。
+- `confidence`: 0〜1。
+- `sourceIds`: 観測根拠となったmix/stem ID。補間拍は空配列可。
+- `beatPosition`: tempoMapの連続拍位置を必要に応じて保存。
 
-観測onsetが採用拍へ対応した場合だけ\`observed\`。テンポマップから予測したが対応onsetがない拍は\`interpolated\`。拍グリッド自体は無音でもduration全体に維持する。観測数と予測拍数を混ぜない。
+観測onsetが採用拍へ対応した場合だけ`observed`。テンポマップから予測したが対応onsetがない拍は`interpolated`。拍グリッド自体は無音でもduration全体に維持する。観測数と予測拍数を混ぜない。
 
 ### 2.8 windowValidation
 
-窓は音源先頭を基準に10.0秒単位、半開区間とする。duration 23.4秒なら\`[0,10)\`、\`[10,20)\`、\`[20,23.4)\`の3窓。
+窓は音源先頭を基準に10.0秒単位、半開区間とする。duration 23.4秒なら`[0,10)`、`[10,20)`、`[20,23.4)`の3窓。
 
 必須フィールド:
 
-- \`windowSec: 10\`
-- \`windows[].startSec\`、\`endSec\`
-- \`status\`: \`ok\` / \`warning\` / \`needs_review\` / \`insufficient_evidence\`
-- \`predictedBeatCount\`
-- \`observedOnsetCount\`
-- \`matchedOnsetCount\`
-- \`interpolatedBeatCount\`
-- \`medianResidualMs\`
-- \`madMs\`
-- \`residualSlopeMsPerSec\`（十分な複数窓がある場合）
-- \`phaseErrorMs\`またはmedian residualと同じ意味に統一したfield
-- \`needsReviewReasons[]\`
+- `windowSec: 10`
+- `windows[].startSec`、`endSec`
+- `status`: `ok` / `warning` / `needs_review` / `insufficient_evidence`
+- `predictedBeatCount`
+- `observedOnsetCount`
+- `matchedOnsetCount`
+- `interpolatedBeatCount`
+- `medianResidualMs`
+- `madMs`
+- `residualSlopeMsPerSec`（十分な複数窓がある場合）
+- `phaseErrorMs`またはmedian residualと同じ意味に統一したfield
+- `needsReviewReasons[]`
 
-\`insufficient_evidence\`はwindow/feature statusであり、beat evidence typeではない。無音窓はinsufficient evidenceでもbeatGridはinterpolatedのまま残す。
+`insufficient_evidence`はwindow/feature statusであり、beat evidence typeではない。無音窓はinsufficient evidenceでもbeatGridはinterpolatedのまま残す。
 
 ### 2.9 sample index・sample rate・timeSec
 
 - sampleIndexは整数サンプル位置を正本とする。
 - sampleRateはそのsampleIndexが属するsource/derived streamごとに保持する。
-- \`timeSec = sampleIndex / sampleRate\`。
-- \`sampleIndex = round(timeSec * sampleRate)\`は音声buffer等の整数sample境界へ変換する最終地点でのみ行う。
+- `timeSec = sampleIndex / sampleRate`。
+- `sampleIndex = round(timeSec * sampleRate)`は音声buffer等の整数sample境界へ変換する最終地点でのみ行う。
 - 48,000 Hzでは1 sample = 20.833333... µs。
 - sampleIndexはsafe integer範囲内で扱う。長尺化でJavaScript Numberの安全整数上限を超える設計が必要ならBigInt/string等を別途検討する。
 - timeSecはdoubleで保持し、途中でミリ秒整数へ丸めない。JSONに併記する場合はsampleIndex/sampleRateから再現可能であること。
@@ -240,13 +240,13 @@ onsetは「音源で実際に検出したイベント」であり、予測beat�
 
 ### 3.1 versionの意味
 
-現行\`audioFeatures.version = 1\`は既存payload layoutとして維持する。推定algorithm versionと混ぜない。
+現行`audioFeatures.version = 1`は既存payload layoutとして維持する。推定algorithm versionと混ぜない。
 
-- \`audioFeatures.version\`: audioFeatures payload/schema integer version。
-- \`audioFeatures.method\`: 生成手法。現行\`ffmpeg-f32le-rms-peak\`。
-- analysis rootの\`schemaVersion\`: 解析結果全体のJSON構造version。
-- \`algorithmVersion\`: onset/tempo/beat推定実装version。
-- \`configVersion\`: feature設定・threshold version。
+- `audioFeatures.version`: audioFeatures payload/schema integer version。
+- `audioFeatures.method`: 生成手法。現行`ffmpeg-f32le-rms-peak`。
+- analysis rootの`schemaVersion`: 解析結果全体のJSON構造version。
+- `algorithmVersion`: onset/tempo/beat推定実装version。
+- `configVersion`: feature設定・threshold version。
 
 既存version 1の意味を後から10msへ読み替えない。既存version 1は各sourceの実保存値を参照してframeSecを解釈する。
 
@@ -256,16 +256,16 @@ onsetは「音源で実際に検出したイベント」であり、予測beat�
 - workerのframeSamples: 4,800 samples。
 - frameSec: 4,800 / 48,000 = 0.1 sec = 100 ms。
 - decoder helperのdefault frameSamples=480は10 msだが、workerは4,800を指定している。
-- envelope要素: \`{ rms, peak, startSample }\`。
-- source: \`{ assetId, sampleRate, frameSamples, frameSec, sampleCount, durationSec, envelope }\`。
+- envelope要素: `{ rms, peak, startSample }`。
+- source: `{ assetId, sampleRate, frameSamples, frameSec, sampleCount, durationSec, envelope }`。
 
 ### 3.3 version 1からの移行
 
 推奨は後方互換の追加である。既存version 1データを破壊的に再解釈しない。
 
 - 既存version 1をそのまま読み取れるadapterを残す。
-- 次のpayload拡張時は\`version: 2\`とし、frame tail・channel diagnostics・invalid sample diagnosticsを明示する。
-- 旧データを読み込んだときに存在しない診断値を0と偽装せず、\`null\`または\`not_available\`とする。
+- 次のpayload拡張時は`version: 2`とし、frame tail・channel diagnostics・invalid sample diagnosticsを明示する。
+- 旧データを読み込んだときに存在しない診断値を0と偽装せず、`null`または`not_available`とする。
 - algorithm versionを上げてもaudioFeatures versionを自動で上げない。feature payload構造が変わるときだけaudioFeatures versionを上げる。
 - 同じassetでもfeature configが変わった場合はmethod/configVersionを識別する。
 
@@ -288,10 +288,10 @@ onset layerの10 msは設計初期値であり、最終窓長・hopはManusがCP
 
 version 2では次の両方を持つことを推奨:
 
-- \`tailSamples\`: \`sampleCount % frameSamples\`。
-- \`tailPolicy\`: \`drop\`または\`partial_frame\`。
+- `tailSamples`: `sampleCount % frameSamples`。
+- `tailPolicy`: `drop`または`partial_frame`。
 
-\`partial_frame\`を採用する場合、末尾envelope要素に\`validSamples\`を持たせ、RMSはvalidSamplesで割る。ゼロ埋めを有効サンプルとして数えない。version 1の既存データは暗黙にpartial frameを補完しない。
+`partial_frame`を採用する場合、末尾envelope要素に`validSamples`を持たせ、RMSはvalidSamplesで割る。ゼロ埋めを有効サンプルとして数えない。version 1の既存データは暗黙にpartial frameを補完しない。
 
 ### 3.6 RMS・peak・無音
 
@@ -307,18 +307,18 @@ version 2では次の両方を持つことを推奨:
 
 次のdiagnosticsをsource単位で保持することを推奨:
 
-- \`clippedSampleCount\`、\`clippedSampleRate\`、\`clipThreshold\`。
-- \`invalidSampleCount\`、\`nanSampleCount\`、\`infiniteSampleCount\`。
-- \`silentFrameCount\`、\`silentRatio\`、\`noiseFloor\`。
-- \`channelCount\`、\`channelLayout\`、\`downmixMethod\`。
-- 可能なら\`channelDiagnostics[]\`にchannel別RMS/peakと相関・phase cancellation warning。
-- \`diagnosticsStatus\`: \`available\` / \`partial\` / \`not_available\`。
+- `clippedSampleCount`、`clippedSampleRate`、`clipThreshold`。
+- `invalidSampleCount`、`nanSampleCount`、`infiniteSampleCount`。
+- `silentFrameCount`、`silentRatio`、`noiseFloor`。
+- `channelCount`、`channelLayout`、`downmixMethod`。
+- 可能なら`channelDiagnostics[]`にchannel別RMS/peakと相関・phase cancellation warning。
+- `diagnosticsStatus`: `available` / `partial` / `not_available`。
 
 重要: clipping countはclamp前の値から計算する。clamp後の値だけでは元のover-range情報が消える。NaN/Infは解析前に検出し、sanitizeする場合も件数と方法を記録する。FFmpegのmono化だけでL/R相殺リスクを検知できたことにしない。
 
 ### 3.8 envelope抽出済みとBPM解析済みを分離
 
-\`audioFeatures\`は低レベル特徴量の状態。tempo/beatの状態ではない。
+`audioFeatures`は低レベル特徴量の状態。tempo/beatの状態ではない。
 
 - envelope extraction完了: audioFeatures payloadが保存済み。
 - onset extraction完了: onsets feature statusがsucceeded。
@@ -326,13 +326,13 @@ version 2では次の両方を持つことを推奨:
 - beat grid生成完了: beatGrid feature statusが個別に保存済み。
 - window validation完了: windowValidation feature statusが個別に保存済み。
 
-現行workerの\`job.status = "succeeded"\`かつ\`result.metadataOnly=true\`、\`featureEnvelope=true\`はmetadataとenvelopeの処理完了を示す。BPM・beatGrid・drift成功を示さない。UI/APIも「BPM解析完了」と表示しない。
+現行workerの`job.status = "succeeded"`かつ`result.metadataOnly=true`、`featureEnvelope=true`はmetadataとenvelopeの処理完了を示す。BPM・beatGrid・drift成功を示さない。UI/APIも「BPM解析完了」と表示しない。
 
 ## 4. 10秒窓・drift・quality契約
 
 ### 4.1 半開区間と境界
 
-すべての検証窓は\`[startSec, endSec)\`。所属判定は厳密に\`startSec <= event.timeSec && event.timeSec < endSec\`。
+すべての検証窓は`[startSec, endSec)`。所属判定は厳密に`startSec <= event.timeSec && event.timeSec < endSec`。
 
 duration=23.4秒、windowSec=10秒:
 
@@ -346,7 +346,7 @@ timeSec=10.0のonset/beatはwindow 1だけに含む。timeSec=20.0はwindow 2だ
 
 - 末尾部分窓を必ず作る。
 - durationを超えて10秒に延長しない。
-- 部分窓に観測数が足りない場合もwindowを残し\`insufficient_evidence\`とする。
+- 部分窓に観測数が足りない場合もwindowを残し`insufficient_evidence`とする。
 - duration=0の場合は空の窓配列とし、0長windowを作らない。
 - durationがwindowSecの整数倍の場合、endSec=durationの空windowを追加しない。
 
@@ -354,7 +354,7 @@ timeSec=10.0のonset/beatはwindow 1だけに含む。timeSec=20.0はwindow 2だ
 
 観測onsetと予測beatの対応付けを行い、各matched pairについて:
 
-\`residualMs = (observedOnsetTimeSec - predictedBeatTimeSec) * 1000\`
+`residualMs = (observedOnsetTimeSec - predictedBeatTimeSec) * 1000`
 
 窓ごとに:
 
@@ -366,7 +366,7 @@ timeSec=10.0のonset/beatはwindow 1だけに含む。timeSec=20.0はwindow 2だ
 - interpolatedBeatCount = 観測onsetと対応しなかった予測beat数。
 - phaseErrorMs = medianResidualMsと同じ定義を使う。別のphase metricを導入するなら名称と式を分ける。
 
-窓ごとのmedianResidualMsをwindow center timeへ回帰し、複数窓での傾きを\`residualSlopeMsPerSec\`として出す。符号規約を固定する（observed - predicted）。傾きはtempo mismatchの診断であり、窓ごとにphaseを補正する指示ではない。
+窓ごとのmedianResidualMsをwindow center timeへ回帰し、複数窓での傾きを`residualSlopeMsPerSec`として出す。符号規約を固定する（observed - predicted）。傾きはtempo mismatchの診断であり、窓ごとにphaseを補正する指示ではない。
 
 ### 4.4 初期quality閾値
 
@@ -374,10 +374,10 @@ timeSec=10.0のonset/beatはwindow 1だけに含む。timeSec=20.0はwindow 2だ
 
 | 判定 | 初期基準 |
 |---|---|
-| \`ok\` | 十分なmatched onsetがあり、\|medianResidualMs\| < 20 ms かつ madMs < 20 ms |
-| \`warning\` | \|medianResidualMs\|が20〜50 ms、またはmadMsが20〜40 ms |
-| \`needs_review\` | \|medianResidualMs\| > 50 ms、madMs > 40 ms、半/倍tempo曖昧性、source phase不一致、または複数windowで同方向のdrift |
-| \`insufficient_evidence\` | onset対応数が不足、窓が無音、または観測証拠の信頼性が低い |
+| `ok` | 十分なmatched onsetがあり、\|medianResidualMs\| < 20 ms かつ madMs < 20 ms |
+| `warning` | \|medianResidualMs\|が20〜50 ms、またはmadMsが20〜40 ms |
+| `needs_review` | \|medianResidualMs\| > 50 ms、madMs > 40 ms、半/倍tempo曖昧性、source phase不一致、または複数windowで同方向のdrift |
+| `insufficient_evidence` | onset対応数が不足、窓が無音、または観測証拠の信頼性が低い |
 
 境界値20/50/40 msを含む場合の比較演算子をunit testで固定する。初期仕様の「20〜50」「>50」等を曖昧に実装しない。
 
@@ -387,31 +387,31 @@ timeSec=10.0のonset/beatはwindow 1だけに含む。timeSec=20.0はwindow 2だ
 
 現行job statusは維持する:
 
-- \`queued\`
-- \`running\`
-- \`succeeded\`
-- \`failed\`
-- \`superseded\`
+- `queued`
+- `running`
+- `succeeded`
+- `failed`
+- `superseded`
 
 feature statusは別に持つ:
 
-- \`pending\`
-- \`running\`
-- \`succeeded\`
-- \`low_confidence\`
-- \`needs_review\`
-- \`insufficient_evidence\`
-- \`failed\`
-- \`skipped\`
-- \`not_implemented\`
+- `pending`
+- `running`
+- `succeeded`
+- `low_confidence`
+- `needs_review`
+- `insufficient_evidence`
+- `failed`
+- `skipped`
+- `not_implemented`
 
 overall qualityの推奨語彙:
 
-- \`succeeded\`: 必須解析機能が成功し、重大なreview reasonがない。
-- \`low_confidence\`: 結果は存在するが信頼度不足。
-- \`needs_review\`: ユーザー確認が必要。
-- \`partial\`: 一部機能のみ成功し、他機能はnot_implemented/skipped等。
-- \`failed\`: 必須処理が失敗し利用可能結果がない。
+- `succeeded`: 必須解析機能が成功し、重大なreview reasonがない。
+- `low_confidence`: 結果は存在するが信頼度不足。
+- `needs_review`: ユーザー確認が必要。
+- `partial`: 一部機能のみ成功し、他機能はnot_implemented/skipped等。
+- `failed`: 必須処理が失敗し利用可能結果がない。
 
 job succeededとquality overall succeededは同義ではない。jobがmetadata/envelopeだけを完了した場合、jobはsucceededでもtempo/beatGridはnot_implementedまたはpending、overallはpartialとする。
 
@@ -419,7 +419,7 @@ job succeededとquality overall succeededは同義ではない。jobがmetadata/
 
 以下は将来の解析結果契約例。すべて構文上有効なJSONであり、現行APIの実レスポンスではない。
 
-\`\`\`json
+```json
 {
   "schemaVersion": "1.0.0",
   "analysisId": "analysis-20261203-0001",
@@ -501,7 +501,7 @@ job succeededとquality overall succeededは同義ではない。jobがmetadata/
       },
       {
         "onsetId": "onset-000002",
-        "timeSec": 0.471142520612,
+        "timeSec": 0.4711458333333333,
         "sampleIndex": 22615,
         "strength": 0.91,
         "featureType": "spectral_flux",
@@ -529,7 +529,7 @@ job succeededとquality overall succeededは同義ではない。jobがmetadata/
       {
         "beatIndex": 1,
         "beatPosition": 1.0,
-        "timeSec": 0.471142520612,
+        "timeSec": 0.4711458333333333,
         "sampleIndex": 22615,
         "evidence": "observed",
         "confidence": 0.94,
@@ -538,7 +538,7 @@ job succeededとquality overall succeededは同義ではない。jobがmetadata/
       {
         "beatIndex": 2,
         "beatPosition": 2.0,
-        "timeSec": 0.942285041224,
+        "timeSec": 0.9422916666666666,
         "sampleIndex": 45230,
         "evidence": "interpolated",
         "confidence": 0.82,
@@ -625,13 +625,13 @@ job succeededとquality overall succeededは同義ではない。jobがmetadata/
     "candidates": []
   }
 }
-\`\`\`
+```
 
-この例のsampleIndexは\`round(timeSec * 48000)\`の結果。保存時のtimeSecはsampleIndex/sampleRateと整合させること。上の小数時刻はJSONの読みやすさのために示した値で、音源からの推定精度を保証するものではない。
+この例のsampleIndexは`round(timeSec * 48000)`の結果。保存時のtimeSecはsampleIndex/sampleRateと整合させること。上の小数時刻はJSONの読みやすさのために示した値で、音源からの推定精度を保証するものではない。
 
 ### 4.7 曖昧性を残すJSON例
 
-\`\`\`json
+```json
 {
   "tempo": {
     "status": "low_confidence",
@@ -669,17 +669,17 @@ job succeededとquality overall succeededは同義ではない。jobがmetadata/
     "needsReviewReasons": ["tempo_candidate_scores_close"]
   }
 }
-\`\`\`
+```
 
 ## 5. 歌詞・セクション非破壊契約
 
 ### 5.1 既存フィールドの保護
 
-現行songには\`lyricsText\`、\`lyricLines\`、\`sections\`が存在し、PATCHで更新可能。現行の正確な業務意味を確認せず、既存配列を自動解析用へ流用しない。
+現行songには`lyricsText`、`lyricLines`、`sections`が存在し、PATCHで更新可能。現行の正確な業務意味を確認せず、既存配列を自動解析用へ流用しない。
 
-- \`lyricsText\`: ユーザー原文の正本。改行・空白・句読点・大文字小文字・反復表記を保持する。
-- \`lyricLines\`: 現行のユーザー編集/手動確定データとして扱い、自動workerから書き換えない。
-- \`sections\`: 現行の手動/ユーザー管理データとして扱い、自動候補で置換しない。
+- `lyricsText`: ユーザー原文の正本。改行・空白・句読点・大文字小文字・反復表記を保持する。
+- `lyricLines`: 現行のユーザー編集/手動確定データとして扱い、自動workerから書き換えない。
+- `sections`: 現行の手動/ユーザー管理データとして扱い、自動候補で置換しない。
 - 自動文字起こし候補、自動alignment候補、自動section候補は別namespaceに保存する。
 
 ### 5.2 lyrics revision/hash
@@ -688,37 +688,37 @@ job succeededとquality overall succeededは同義ではない。jobがmetadata/
 
 推奨metadata:
 
-- \`lyricsRevision\`: songごとの単調増加integer。
-- \`lyricsHash\`: \`sha256:<hex>\`。hash方式を明記。
-- alignment作成時の\`sourceLyricsRevision\`と\`sourceLyricsHash\`を必ず記録。
+- `lyricsRevision`: songごとの単調増加integer。
+- `lyricsHash`: `sha256:<hex>`。hash方式を明記。
+- alignment作成時の`sourceLyricsRevision`と`sourceLyricsHash`を必ず記録。
 
 既存PATCH routeにrevision/hash更新を追加する場合、更新対象はlyricsTextの変更時のみ。lyricLinesだけのtimestamp編集でlyricsText revisionを変えるかどうかはManusが既存 semanticsを確認して決定する。
 
 ### 5.3 自動文字起こしとalignment
 
-自動文字起こし候補は\`lyricTranscription.candidates[]\`へ保存し、ユーザー原文へ自動反映しない。自動alignmentは、ユーザー原文の行/語句とtimestamp候補の関係を表す。
+自動文字起こし候補は`lyricTranscription.candidates[]`へ保存し、ユーザー原文へ自動反映しない。自動alignmentは、ユーザー原文の行/語句とtimestamp候補の関係を表す。
 
 候補の最低限:
 
-- \`candidateId\`
-- \`sourceLyricsRevision\`
-- \`sourceLyricsHash\`
-- \`algorithmVersion\`
-- \`lineIndex\`または安定したline ID
-- \`textSnapshot\`（候補作成時の参照テキスト。正本ではない）
-- \`startSec\`、\`endSec\`
-- \`confidence\`
-- \`status\`: candidate / accepted / rejected / stale等の明確な状態
+- `candidateId`
+- `sourceLyricsRevision`
+- `sourceLyricsHash`
+- `algorithmVersion`
+- `lineIndex`または安定したline ID
+- `textSnapshot`（候補作成時の参照テキスト。正本ではない）
+- `startSec`、`endSec`
+- `confidence`
+- `status`: candidate / accepted / rejected / stale等の明確な状態
 
-ユーザーが候補を採用した場合だけ明示操作で手動確定値へ反映する。手動確定値には\`origin: "user"\`とrevisionを記録する。再解析で手動確定値を変更・削除しない。
+ユーザーが候補を採用した場合だけ明示操作で手動確定値へ反映する。手動確定値には`origin: "user"`とrevisionを記録する。再解析で手動確定値を変更・削除しない。
 
 ### 5.4 歌詞のstale判定
 
-lyricsTextが更新され、revision/hashが一致しなくなったalignment候補は\`stale\`として表示し、現行本文へ自動適用しない。旧候補は監査用に保持してよいが、現在の歌詞タイムラインへ混在させない。
+lyricsTextが更新され、revision/hashが一致しなくなったalignment候補は`stale`として表示し、現行本文へ自動適用しない。旧候補は監査用に保持してよいが、現在の歌詞タイムラインへ混在させない。
 
 ### 5.5 セクション候補
 
-自動section detectionは別の\`sectionDetection.candidates[]\`へ保存する。手動確定済みsectionのID・境界・名前・順序を自動解析で上書きしない。自動候補と手動sectionが競合する場合は差分を提示し、ユーザーが採用したときだけ明示的に反映する。
+自動section detectionは別の`sectionDetection.candidates[]`へ保存する。手動確定済みsectionのID・境界・名前・順序を自動解析で上書きしない。自動候補と手動sectionが競合する場合は差分を提示し、ユーザーが採用したときだけ明示的に反映する。
 
 ## 6. Manusのserver実装順序と依存関係
 
@@ -747,7 +747,7 @@ lyricsTextが更新され、revision/hashが一致しなくなったalignment候
 - workerは1つの解析結果を最後まで作り、入力世代再検証の後にのみcurrent result pointerを更新する。
 - 途中のfeatureを保存する場合はanalysisId単位にし、別jobの途中データと混ぜない。
 - 同じ入力のjob再利用では、analysisRevisionだけでなくalgorithmVersion/configVersionもcache identityへ含める。
-- workerの\`succeeded\`は「job内で実装された全ステージが正常終了」の意味。未実装stageを飛ばした場合はfeature statusをnot_implementedとし、overall qualityをpartialにする。
+- workerの`succeeded`は「job内で実装された全ステージが正常終了」の意味。未実装stageを飛ばした場合はfeature statusをnot_implementedとし、overall qualityをpartialにする。
 - 解析失敗・low confidenceでも診断を残す。失敗した結果を成功データとしてcurrentへ昇格しない。
 
 ### 6.2 将来のクリック・リアルタイム追従
@@ -755,14 +755,14 @@ lyricsTextが更新され、revision/hashが一致しなくなったalignment候
 クリックはbeatGrid/tempoMapを消費する再生側機能。serverのBPM推定成功だけでクリック再生が完成したことにしない。
 
 - 全拍で同一PCM waveform、同一gain。強拍アクセントなし。
-- targetSampleは\`round(targetTimeSec * outputSampleRate)\`。逐次加算で長時間driftを増やさない。
+- targetSampleは`round(targetTimeSec * outputSampleRate)`。逐次加算で長時間driftを増やさない。
 - outputLatencyは実測・API取得できた場合のみ補正。未知ならunknown。
 - 10分、127.35 BPMで内部target sampleと理論値の差±1 sample以内。
 - realtime followはoffline beatGridを破壊せず、live estimate/latencyを別レイヤーにする。
 
 ## 7. 受け入れテスト対応表
 
-以下は既存\`CHATGPT_ACCEPTANCE_TESTS.md\`の主要テストIDを現行実装と接続するための表。現行serverの状態は参照masterで確認できた範囲であり、Manusが報告した42/42は既存基盤テストの結果。未実装機能の合格を意味しない。
+以下は既存`CHATGPT_ACCEPTANCE_TESTS.md`の主要テストIDを現行実装と接続するための表。現行serverの状態は参照masterで確認できた範囲であり、Manusが報告した42/42は既存基盤テストの結果。未実装機能の合格を意味しない。
 
 | 要件 / test ID | 正式契約field | 現行server状態 | 実装変更対象 | fixture / test方法 | 合格条件 |
 |---|---|---|---|---|---|
@@ -931,6 +931,6 @@ lyricsTextが更新され、revision/hashが一致しなくなったalignment候
 
 本書は新規設計文書であり、実装コードを変更しない。実装担当はManusである。
 
-この文書作成タスクの変更対象は新規ファイル\`docs/CHATGPT_ANALYSIS_IMPLEMENTATION_PACKAGE.md\`のみ。既存docs、\`server/**\`、\`src/**\`、\`package.json\`、\`pnpm-lock.yaml\`、\`.env*\`、SlotScopeを変更しない。masterへ直接push/mergeしない。
+この文書作成タスクの変更対象は新規ファイル`docs/CHATGPT_ANALYSIS_IMPLEMENTATION_PACKAGE.md`のみ。既存docs、`server/**`、`src/**`、`package.json`、`pnpm-lock.yaml`、`.env*`、SlotScopeを変更しない。masterへ直接push/mergeしない。
 
 本書のJSONは提案契約例であり、採用前にManusが既存API/storeとの互換性を確認する。採用されていない提案を、実装済み機能として説明しない。
