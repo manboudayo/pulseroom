@@ -45,11 +45,25 @@ export PULSEROOM_DEV_LOGIN_CODE="開発確認用コード"
 
 `PULSEROOM_ENV=production` では、認証設定・`PULSEROOM_ALLOWED_ORIGINS`・12文字以上のログインコードが無いと起動しません。CORSは許可Originだけに限定し、HTTPSはリバースプロキシ（またはホスティング側）で終端します。プロキシ配下では `PULSEROOM_TRUST_PROXY=1` と `PULSEROOM_PUBLIC_API_URL` を設定してください。認証未設定の開発モードは `127.0.0.1` のみで待ち受けます。ログイン失敗は同一IPで10分に5回までです。
 
+## 解析ジョブ（worker）
+
+`POST /api/songs/:id/analysis` はジョブを作るだけで、処理は `server/worker.mjs` が1件ずつ実行します（HTTPリクエスト内では実行しません）。現時点の処理は **ffprobeによるメタデータ取得のみ**です。
+
+- 全体ミックス（最後にアップロードした音源）と確認済みステムの duration / sample rate / channels / codec を `song.audioMeta` に保存（小数秒のまま保持）
+- ステムと全体ミックスの長さ・サンプルレートのずれを `warnings` に記録
+- ジョブ: `queued → running → succeeded | failed`、`progress` / `attempts` / `error` を持つ。タイムアウトのみ自動再試行（`PULSEROOM_JOB_MAX_ATTEMPTS`、既定3）。失敗は `POST /api/jobs/:id/retry` で再実行
+- 解析中のジョブがある曲への再リクエストは、そのジョブを返す
+- 起動時に `running` のまま残ったジョブは `queued` に戻す
+- BPM・拍グリッド・テンポマップ・ステム合意は未実装で、`result.pending` に残る。`song.rhythm` は書き換えない（「解析済み」と誤表示しないため）
+- ffprobeの場所は `PULSEROOM_FFPROBE_PATH`（既定 `ffprobe`）
+
 ## テスト
 
 ```bash
-node --test server/test/api.test.mjs
+node --test server/test/api.test.mjs server/test/worker.test.mjs
 ```
+
+workerのテストは `ffmpeg` / `ffprobe` が無い環境ではスキップされます。
 
 現在は曲メタデータ、歌詞、セクション、コード、楽器編成確認結果、解析ジョブの状態を保存します。音源はローカルディスク（`server/storage.mjs`）に保存します。本番のオブジェクトストレージ置き換え、YouTube取得、実音源解析、ステム分離は次の接続対象です。
 

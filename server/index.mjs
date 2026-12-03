@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createLocalStorage } from "./storage.mjs";
+import { createWorker } from "./worker.mjs";
 
 const csv = (value) => String(value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
 const intEnv = (name, fallback) => { const value = Number(process.env[name]); return Number.isFinite(value) && value > 0 ? value : fallback; };
@@ -39,12 +40,14 @@ if (IS_PRODUCTION) {
 }
 
 const storage = createLocalStorage(join(dirname(DATA_FILE), "."));
+const JOB_MAX_ATTEMPTS = intEnv("PULSEROOM_JOB_MAX_ATTEMPTS", 3);
 const fileSecret = createHash("sha256").update(`${authSecret || randomBytes(32).toString("hex")}:pulseroom-file-urls`).digest();
 
 const defaultStore = { songs: [], jobs: [] };
 let store = structuredClone(defaultStore);
 let writeQueue = Promise.resolve();
 const loginFailures = new Map();
+const worker = createWorker({ getStore: () => store, persistStore: () => persistStore(), storage, ffprobePath: process.env.PULSEROOM_FFPROBE_PATH ?? "ffprobe", maxAttempts: JOB_MAX_ATTEMPTS });
 
 async function loadStore() {
   try {
@@ -409,15 +412,28 @@ async function handle(request, response) {
       return;
     }
     if (request.method === "POST" && parts[3] === "analysis" && parts.length === 4) {
+      const active = store.jobs.find((item) => item.songId === song.id && (item.status === "queued" || item.status === "running"));
+      if (active) { sendJson(response, 202, { job: active, reused: true }); return; }
       const now = new Date().toISOString();
-      const job = { id: randomUUID(), songId: song.id, type: "audio-analysis", status: "queued", progress: 0, attempts: 0, error: null, createdAt: now, updatedAt: now };
+      const job = { id: randomUUID(), songId: song.id, type: "audio-analysis", status: "queued", stage: "metadata", progress: 0, attempts: 0, maxAttempts: JOB_MAX_ATTEMPTS, error: null, result: null, createdAt: now, updatedAt: now };
       store.jobs.push(job);
       song.analysisJobId = job.id;
       song.updatedAt = now;
       await persistStore();
+      worker.kick();
       sendJson(response, 202, { job });
       return;
     }
+  }
+  if (request.method === "POST" && parts[0] === "api" && parts[1] === "jobs" && parts[2] && parts[3] === "retry" && parts.length === 4) {
+    const job = store.jobs.find((item) => item.id === parts[2]);
+    if (!job) { notFound(response); return; }
+    if (job.status !== "failed") { sendJson(response, 409, { error: "job_not_failed" }); return; }
+    Object.assign(job, { status: "queued", progress: 0, attempts: 0, error: null, errorDetail: null, finishedAt: null, updatedAt: new Date().toISOString() });
+    await persistStore();
+    worker.kick();
+    sendJson(response, 202, { job });
+    return;
   }
   if (request.method === "GET" && parts[0] === "api" && parts[1] === "jobs" && parts[2]) {
     const job = store.jobs.find((item) => item.id === parts[2]);
@@ -429,10 +445,12 @@ async function handle(request, response) {
 }
 
 await loadStore();
+await worker.recover();
 const server = createServer((request, response) => {
   handle(request, response).catch((error) => { console.error(error); if (!response.headersSent) sendJson(response, 500, { error: "internal_error" }); else response.destroy(); });
 });
 server.listen(PORT, HOST, () => {
+  worker.kick();
   console.log(`PulseRoom API listening on http://${HOST}:${PORT}${IS_PRODUCTION ? " (production)" : ""}`);
   console.log(authEnabled ? `Allowlist auth enabled for ${allowedEmails.size} configured email(s).` : "Allowlist auth is not configured; local development mode is active (bound to 127.0.0.1 only).");
 });

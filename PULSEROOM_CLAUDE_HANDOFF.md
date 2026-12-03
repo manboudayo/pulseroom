@@ -124,7 +124,7 @@ PULSEROOM_DEV_LOGIN_CODE="開発確認用コード"
 
 追加済み（2026-12-03）: `DELETE /api/songs/:id`、`DELETE /api/songs/:id/assets/:assetId`、`GET /api/songs/:id/assets/:assetId/url`（署名URL）、`GET|HEAD /api/files/:token`（Range対応）。詳細は `server/README.md`。
 
-現在の解析ジョブはキュー作成まで。実際のFFmpeg/音声特徴量/BPM/ステム解析ワーカーは未接続。
+現在の解析ジョブは `server/worker.mjs` がffprobeメタデータ（duration / sample rate / channels / codec、ステムとのずれ警告）を `song.audioMeta` に保存するところまで。実際のFFmpeg/音声特徴量/BPM/ステム解析ワーカーは未接続。
 
 ## 8. 最優先の未実装項目
 
@@ -169,7 +169,7 @@ URL形式の検証、取得経路の利用規約・許可範囲確認、非同�
 - APIの曲一覧をFrontendが読み込んで既存曲を選択するUIは未実装。現在はlocalStorageのdemo-songを基準に同期する。
 - FrontendのローカルFile object URLはブラウザ固有で、APIにはメタデータしか自動同期されない。アップロードAPIとの自動接続が次の作業。
 - 署名URLはAPI側のみ実装済み。Frontendはまだアップロード・署名URL再生に接続していない。
-- 解析ジョブはqueuedを返すだけでworkerがない。
+- workerはメタデータ取得のみ。BPM・拍グリッド・テンポマップ・特徴量・ステム分離は未実装（`job.result.pending`）。公開手順は `docs/DEPLOY.md`。
 - マイクは入力レベル監視までで、リアルタイムBPM・拍・セクション追従は未実装。
 - 自動コード推定、実ステム分離、YouTube処理は未接続。
 

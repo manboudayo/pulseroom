@@ -41,6 +41,7 @@ export function createLocalStorage(rootDir) {
       return { bytes: size };
     },
 
+    absolutePath(key) { return resolveKey(key); },
     async size(key) { return (await stat(resolveKey(key))).size; },
     open(key, range) { return createReadStream(resolveKey(key), range); },
     async remove(key) { await rm(resolveKey(key), { force: true }); },
