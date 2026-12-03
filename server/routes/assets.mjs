@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ASSET_KINDS, STEM_PARTS } from "../config.mjs";
 import { badRequest, notFound, publicBase, safeFileName, sendJson } from "../http.mjs";
 import { findAsset, publicAsset, songBytes, totalBytes } from "../store.mjs";
+import { bumpAnalysisRevision, supersedeAnalysisJobs } from "../analysis-inputs.mjs";
 
 export function createAssetRoutes({ config, store, storage, auth }) {
   async function upload(request, response, song) {
@@ -40,6 +41,8 @@ export function createAssetRoutes({ config, store, storage, auth }) {
     const asset = { id: assetId, name, kind, mimeType, bytes: stored.bytes, storageKey, part: part || undefined, createdAt: new Date().toISOString() };
     if (part) song.stems = [...(song.stems ?? []).filter((item) => item.part !== part), asset];
     else song.assets = [...(song.assets ?? []), asset];
+    bumpAnalysisRevision(song);
+    supersedeAnalysisJobs(store, song);
     song.updatedAt = new Date().toISOString();
     await store.persist();
     if (replacing?.storageKey) await storage.remove(replacing.storageKey);
@@ -62,6 +65,8 @@ export function createAssetRoutes({ config, store, storage, auth }) {
     if (request.method === "DELETE" && parts.length === 5) {
       song.assets = (song.assets ?? []).filter((item) => item.id !== asset.id);
       song.stems = (song.stems ?? []).filter((item) => item.id !== asset.id);
+      bumpAnalysisRevision(song);
+      supersedeAnalysisJobs(store, song);
       song.updatedAt = new Date().toISOString();
       await store.persist();
       if (asset.storageKey) await storage.remove(asset.storageKey);

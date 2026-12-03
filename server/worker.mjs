@@ -5,6 +5,7 @@
 // separation are NOT implemented here and are reported as `pending`.
 import { execFile } from "node:child_process";
 import { decodeAudioEnvelope } from "./audio-envelope.mjs";
+import { analysisInputAssetIds, analysisRevision, sameAnalysisInputs } from "./analysis-inputs.mjs";
 
 export const PENDING_STAGES = ["tempo-map", "beat-grid", "onset-features", "stem-consensus", "window-validation"];
 
@@ -47,7 +48,7 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
   const now = () => new Date().toISOString();
 
   async function update(job, fields) { Object.assign(job, fields, { updatedAt: now() }); await persistStore(); }
-  const alive = (job, song) => getStore().jobs.includes(job) && getStore().songs.includes(song);
+  const alive = (job, song) => getStore().jobs.includes(job) && getStore().songs.includes(song) && job.status !== "superseded";
 
   async function processJob(job) {
     const song = getStore().songs.find((item) => item.id === job.songId);
@@ -60,7 +61,7 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
       const results = {};
       for (const [index, target] of targets.entries()) {
         results[target.label] = { assetId: target.asset.id, ...summarize(await probe(ffprobePath, storage.absolutePath(target.asset.storageKey))) };
-        if (!alive(job, song)) return;
+      if (!alive(job, song)) return;
         await update(job, { progress: Math.round(5 + (90 * (index + 1)) / targets.length) });
       }
       const warnings = [];
@@ -73,8 +74,6 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         if (durationDeltaSec !== null && Math.abs(durationDeltaSec) > 0.05) warnings.push(`ステム「${label}」の長さが全体ミックスと${durationDeltaSec.toFixed(3)}秒ずれています`);
         if (meta.sampleRate !== results.main.sampleRate) warnings.push(`ステム「${label}」のサンプルレート(${meta.sampleRate})が全体ミックス(${results.main.sampleRate})と異なります`);
       }
-      if (!alive(job, song)) return;
-      song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, warnings };
       await update(job, { stage: "features", progress: 92 });
       const featureSources = {};
       for (const target of targets) {
@@ -89,11 +88,19 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
           envelope: decoded.envelope.map(({ rms, peak, startSample }) => ({ rms, peak, startSample })),
         };
       }
+      if (!alive(job, song)) return;
+      const currentRevision = analysisRevision(song);
+      const currentInputAssetIds = analysisInputAssetIds(song);
+      if (currentRevision !== job.analysisRevision || !sameAnalysisInputs(currentInputAssetIds, job.inputAssetIds)) {
+        await update(job, { status: "superseded", error: "analysis_input_changed", finishedAt: now() });
+        return;
+      }
+      song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, warnings };
       song.audioFeatures = { version: 1, method: "ffmpeg-f32le-rms-peak", generatedAt: now(), sources: featureSources };
       song.updatedAt = now();
       await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, pending: PENDING_STAGES, warnings } });
     } catch (error) {
-      if (!getStore().jobs.includes(job)) return;
+      if (!getStore().jobs.includes(job) || job.status === "superseded") return;
       const code = error instanceof Error ? error.message : "unknown_error";
       const retryable = !(error && error.fatal) && job.attempts < maxAttempts;
       await update(job, { status: retryable ? "queued" : "failed", error: retryable ? null : code, errorDetail: retryable ? null : (error?.detail ?? null), finishedAt: retryable ? null : now() });

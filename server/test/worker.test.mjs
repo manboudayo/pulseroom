@@ -125,3 +125,30 @@ test("a second request while a job is active reuses it", opts, async () => {
   assert.equal(ja.id, jb.id);
   await waitJob(ja.id, ["succeeded", "failed"]);
 });
+
+test("analysis jobs snapshot their input generation and reuse completed identical input", opts, async () => {
+  const songId = await newSong("generation");
+  makeWav(join(tmp, "generation.wav"), 44100, 1);
+  const uploaded = await upload(songId, { "content-type": "audio/wav", "x-file-name": "generation.wav" }, await readFile(join(tmp, "generation.wav")));
+  assert.equal(uploaded.status, 201);
+  const first = await json(await post(`/api/songs/${songId}/analysis`, {}));
+  assert.equal(first.job.analysisRevision, 1);
+  assert.deepEqual(first.job.inputAssetIds, [(await uploaded.clone().json()).asset.id]);
+  const done = await waitJob(first.job.id, ["succeeded", "failed"]);
+  assert.equal(done.status, "succeeded", JSON.stringify(done));
+
+  const repeated = await json(await post(`/api/songs/${songId}/analysis`, {}));
+  assert.equal(repeated.reused, true);
+  assert.equal(repeated.alreadyAnalyzed, true);
+  assert.equal(repeated.job.id, first.job.id);
+
+  makeWav(join(tmp, "generation-replaced.wav"), 44100, 1.2);
+  const replacement = await upload(songId, { "content-type": "audio/wav", "x-file-name": "generation-replaced.wav" }, await readFile(join(tmp, "generation-replaced.wav")));
+  assert.equal(replacement.status, 201);
+  const next = await json(await post(`/api/songs/${songId}/analysis`, {}));
+  assert.notEqual(next.job.id, first.job.id);
+  assert.equal(next.job.analysisRevision, 2);
+  assert.deepEqual(next.job.inputAssetIds, [(await replacement.clone().json()).asset.id]);
+  const nextDone = await waitJob(next.job.id, ["succeeded", "failed"]);
+  assert.equal(nextDone.status, "succeeded", JSON.stringify(nextDone));
+});

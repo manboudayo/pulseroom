@@ -6,6 +6,7 @@ import { parseRange } from "../routes/files.mjs";
 import { validateSongPatch } from "../routes/songs.mjs";
 import { publicSong, songBytes, findAsset } from "../store.mjs";
 import { safeFileName } from "../http.mjs";
+import { analysisInputAssetIds, analysisRevision, bumpAnalysisRevision, sameAnalysisInputs, supersedeAnalysisJobs } from "../analysis-inputs.mjs";
 
 const secureEnv = { PULSEROOM_ENV: "production", PULSEROOM_ALLOWED_EMAILS: "a@example.com", PULSEROOM_AUTH_SECRET: "s".repeat(40), PULSEROOM_ALLOWED_ORIGINS: "https://x.pages.dev", PULSEROOM_DEV_LOGIN_CODE: "twelve-chars-ok" };
 
@@ -104,4 +105,33 @@ test("safeFileName strips paths and leading dots", () => {
   assert.equal(safeFileName(""), "upload.bin");
   assert.equal(safeFileName("日本語.wav"), "_.wav");
   assert.ok(safeFileName("a".repeat(500)).length <= 120);
+});
+
+test("analysis input snapshots are ordered like the worker and invalidate active jobs", () => {
+  const song = {
+    id: "song",
+    assets: [
+      { id: "old-main", kind: "audio", storageKey: "old" },
+      { id: "new-main", kind: "audio", storageKey: "new" },
+      { id: "image", kind: "image", storageKey: "image" },
+    ],
+    stems: [{ id: "bass", part: "bass", storageKey: "bass" }],
+  };
+  assert.deepEqual(analysisInputAssetIds(song), ["new-main", "bass"]);
+  assert.equal(analysisRevision(song), 0);
+  assert.equal(bumpAnalysisRevision(song), 1);
+  assert.equal(analysisRevision(song), 1);
+  assert.equal(sameAnalysisInputs(["new-main", "bass"], ["new-main", "bass"]), true);
+  assert.equal(sameAnalysisInputs(["bass", "new-main"], ["new-main", "bass"]), false);
+  const store = { data: { jobs: [
+    { id: "queued", songId: "song", status: "queued" },
+    { id: "running", songId: "song", status: "running" },
+    { id: "done", songId: "song", status: "succeeded" },
+    { id: "other", songId: "other", status: "running" },
+  ] } };
+  assert.equal(supersedeAnalysisJobs(store, song), true);
+  assert.equal(store.data.jobs[0].status, "superseded");
+  assert.equal(store.data.jobs[1].status, "superseded");
+  assert.equal(store.data.jobs[2].status, "succeeded");
+  assert.equal(store.data.jobs[3].status, "running");
 });

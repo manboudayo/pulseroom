@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { STEM_PARTS } from "../config.mjs";
 import { badRequest, notFound, readJson, sendJson } from "../http.mjs";
 import { publicSong } from "../store.mjs";
+import { analysisInputAssetIds, analysisRevision } from "../analysis-inputs.mjs";
 
 // assets / stems / audioMeta are server-owned and deliberately absent: PATCH ignores them.
 export function validateSongPatch(body) {
@@ -38,7 +39,7 @@ export function createSongRoutes({ config, store, storage, worker, handleAssetRo
       try { body = await readJson(request, config.maxJsonBytes); } catch { badRequest(response, "JSON body is invalid"); return true; }
       const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : "未命名曲";
       const now = new Date().toISOString();
-      const song = { id: randomUUID(), title, artist: typeof body.artist === "string" ? body.artist.slice(0, 200) : "", youtubeUrl: typeof body.youtubeUrl === "string" ? body.youtubeUrl.slice(0, 500) : "", durationSec: Number.isFinite(body.durationSec) && body.durationSec >= 0 ? body.durationSec : 0, assets: [], stems: [], lyricsText: "", sections: [], lyricLines: [], futureCodes: [], rhythm: null, analysisJobId: null, instrumentConfirmationStatus: "pending", confirmedStemParts: [], createdAt: now, updatedAt: now };
+      const song = { id: randomUUID(), title, artist: typeof body.artist === "string" ? body.artist.slice(0, 200) : "", youtubeUrl: typeof body.youtubeUrl === "string" ? body.youtubeUrl.slice(0, 500) : "", durationSec: Number.isFinite(body.durationSec) && body.durationSec >= 0 ? body.durationSec : 0, assets: [], stems: [], lyricsText: "", sections: [], lyricLines: [], futureCodes: [], rhythm: null, analysisJobId: null, analysisRevision: 0, instrumentConfirmationStatus: "pending", confirmedStemParts: [], createdAt: now, updatedAt: now };
       db.songs.push(song);
       await store.persist();
       sendJson(response, 201, { song: publicSong(song) });
@@ -73,10 +74,15 @@ export function createSongRoutes({ config, store, storage, worker, handleAssetRo
       return true;
     }
     if (request.method === "POST" && parts[3] === "analysis" && parts.length === 4) {
-      const active = db.jobs.find((item) => item.songId === song.id && (item.status === "queued" || item.status === "running"));
+      const revision = analysisRevision(song);
+      const inputAssetIds = analysisInputAssetIds(song);
+      const matches = (item) => item.songId === song.id && item.analysisRevision === revision && Array.isArray(item.inputAssetIds) && item.inputAssetIds.length === inputAssetIds.length && item.inputAssetIds.every((id, index) => id === inputAssetIds[index]);
+      const active = db.jobs.find((item) => matches(item) && (item.status === "queued" || item.status === "running"));
       if (active) { sendJson(response, 202, { job: active, reused: true }); return true; }
+      const completed = db.jobs.find((item) => matches(item) && item.status === "succeeded");
+      if (completed) { sendJson(response, 202, { job: completed, reused: true, alreadyAnalyzed: true }); return true; }
       const now = new Date().toISOString();
-      const job = { id: randomUUID(), songId: song.id, type: "audio-analysis", status: "queued", stage: "metadata", progress: 0, attempts: 0, maxAttempts: config.jobMaxAttempts, error: null, result: null, createdAt: now, updatedAt: now };
+      const job = { id: randomUUID(), songId: song.id, type: "audio-analysis", status: "queued", stage: "metadata", progress: 0, attempts: 0, maxAttempts: config.jobMaxAttempts, analysisRevision: revision, inputAssetIds, error: null, result: null, createdAt: now, updatedAt: now };
       db.jobs.push(job);
       song.analysisJobId = job.id;
       song.updatedAt = now;
