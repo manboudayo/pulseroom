@@ -2,6 +2,19 @@
 
 PulseRoom専用のローカルAPI土台です。許可メールアドレスと署名セッションによる認証を追加できる構成にしています。
 
+## ファイル構成
+
+| ファイル | 役割 |
+|---|---|
+| `index.mjs` | 配線だけ（設定・各モジュール・ルートの組み立てと起動） |
+| `config.mjs` | 環境変数の読み込み、本番起動ガード、定数 |
+| `http.mjs` | レスポンス/CORS/JSON読み取りなどの共通処理 |
+| `auth.mjs` | セッショントークン、署名URLトークン、ログイン試行制限 |
+| `store.mjs` | JSON永続化と、APIへ出す形（`storageKey` を隠す） |
+| `storage.mjs` | ローカルディスクのprivate storage（差し替え口） |
+| `worker.mjs` | 解析ジョブworker（ffprobeメタデータ） |
+| `routes/*.mjs` | `auth` / `files` / `songs` / `assets` / `jobs` のルート |
+
 ## 起動
 
 ```bash
@@ -60,7 +73,7 @@ export PULSEROOM_DEV_LOGIN_CODE="開発確認用コード"
 ## テスト
 
 ```bash
-node --test server/test/api.test.mjs server/test/worker.test.mjs
+node --test server/test/unit.test.mjs server/test/api.test.mjs server/test/worker.test.mjs
 ```
 
 workerのテストは `ffmpeg` / `ffprobe` が無い環境ではスキップされます。

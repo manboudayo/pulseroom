@@ -1,0 +1,90 @@
+import { randomUUID } from "node:crypto";
+import { STEM_PARTS } from "../config.mjs";
+import { badRequest, notFound, readJson, sendJson } from "../http.mjs";
+import { publicSong } from "../store.mjs";
+
+// assets / stems / audioMeta are server-owned and deliberately absent: PATCH ignores them.
+export function validateSongPatch(body) {
+  const text = (value, max) => typeof value === "string" && value.length <= max;
+  const list = (value, max) => Array.isArray(value) && value.length <= max;
+  const checks = {
+    title: (v) => text(v, 200) && v.trim().length > 0,
+    artist: (v) => text(v, 200),
+    youtubeUrl: (v) => text(v, 500),
+    durationSec: (v) => Number.isFinite(v) && v >= 0,
+    lyricsText: (v) => text(v, 200_000),
+    sections: (v) => list(v, 5000),
+    lyricLines: (v) => list(v, 20000),
+    futureCodes: (v) => list(v, 20000),
+    rhythm: (v) => v === null || (typeof v === "object" && !Array.isArray(v)),
+    confirmedStemParts: (v) => list(v, STEM_PARTS.size) && v.every((part) => STEM_PARTS.has(part)),
+    instrumentConfirmationStatus: (v) => v === "pending" || v === "confirmed",
+  };
+  const updates = {};
+  for (const [key, check] of Object.entries(checks)) {
+    if (!(key in body)) continue;
+    if (!check(body[key])) return { error: `${key} の値が不正です` };
+    updates[key] = key === "title" ? body[key].trim() : body[key];
+  }
+  return { updates };
+}
+
+export function createSongRoutes({ config, store, storage, worker, handleAssetRoutes }) {
+  const db = store.data;
+  return async function handleSongRoutes(request, response, url, parts) {
+    if (request.method === "GET" && url.pathname === "/api/songs") { sendJson(response, 200, { songs: db.songs.map(publicSong) }); return true; }
+    if (request.method === "POST" && url.pathname === "/api/songs") {
+      let body;
+      try { body = await readJson(request, config.maxJsonBytes); } catch { badRequest(response, "JSON body is invalid"); return true; }
+      const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : "未命名曲";
+      const now = new Date().toISOString();
+      const song = { id: randomUUID(), title, artist: typeof body.artist === "string" ? body.artist.slice(0, 200) : "", youtubeUrl: typeof body.youtubeUrl === "string" ? body.youtubeUrl.slice(0, 500) : "", durationSec: Number.isFinite(body.durationSec) && body.durationSec >= 0 ? body.durationSec : 0, assets: [], stems: [], lyricsText: "", sections: [], lyricLines: [], futureCodes: [], rhythm: null, analysisJobId: null, instrumentConfirmationStatus: "pending", confirmedStemParts: [], createdAt: now, updatedAt: now };
+      db.songs.push(song);
+      await store.persist();
+      sendJson(response, 201, { song: publicSong(song) });
+      return true;
+    }
+    if (!(parts[0] === "api" && parts[1] === "songs" && parts[2])) return false;
+    const song = db.songs.find((item) => item.id === parts[2]);
+    if (!song) { notFound(response); return true; }
+
+    if (request.method === "GET" && parts.length === 3) { sendJson(response, 200, { song: publicSong(song) }); return true; }
+    if (request.method === "DELETE" && parts.length === 3) {
+      db.songs = db.songs.filter((item) => item.id !== song.id);
+      db.jobs = db.jobs.filter((job) => job.songId !== song.id);
+      await store.persist();
+      await storage.removeSong(song.id);
+      sendJson(response, 200, { deleted: true });
+      return true;
+    }
+    if (await handleAssetRoutes(request, response, song, parts)) return true;
+    if (request.method === "PATCH" && parts.length === 3) {
+      let body;
+      try { body = await readJson(request, config.maxJsonBytes); } catch (error) {
+        if (error instanceof Error && error.message === "json_too_large") { sendJson(response, 413, { error: "json_too_large" }); return true; }
+        badRequest(response, "JSON body is invalid"); return true;
+      }
+      const result = validateSongPatch(body);
+      if (result.error) { badRequest(response, result.error); return true; }
+      Object.assign(song, result.updates);
+      song.updatedAt = new Date().toISOString();
+      await store.persist();
+      sendJson(response, 200, { song: publicSong(song) });
+      return true;
+    }
+    if (request.method === "POST" && parts[3] === "analysis" && parts.length === 4) {
+      const active = db.jobs.find((item) => item.songId === song.id && (item.status === "queued" || item.status === "running"));
+      if (active) { sendJson(response, 202, { job: active, reused: true }); return true; }
+      const now = new Date().toISOString();
+      const job = { id: randomUUID(), songId: song.id, type: "audio-analysis", status: "queued", stage: "metadata", progress: 0, attempts: 0, maxAttempts: config.jobMaxAttempts, error: null, result: null, createdAt: now, updatedAt: now };
+      db.jobs.push(job);
+      song.analysisJobId = job.id;
+      song.updatedAt = now;
+      await store.persist();
+      worker.kick();
+      sendJson(response, 202, { job });
+      return true;
+    }
+    return false;
+  };
+}
