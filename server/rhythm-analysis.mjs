@@ -7,7 +7,36 @@ function finite(value, fallback = 0) {
 }
 
 function normalizeEnvelope(envelope) {
-  return Array.from(envelope ?? [], (value) => Math.max(0, finite(Number(value))));
+  return Array.from(envelope ?? [], (value) => {
+    const scalar = value && typeof value === "object" ? value.rms : value;
+    return Math.max(0, finite(Number(scalar)));
+  });
+}
+
+/** Convert numeric or audioFeatures envelope entries into a scalar RMS series. */
+export function envelopeToEnergySeries(envelope) {
+  return normalizeEnvelope(envelope);
+}
+
+/** Merge same-rate energy series from the full mix and confirmed stems. */
+export function mergeEnergySources(sources, options = {}) {
+  const list = Array.isArray(sources) ? sources : [];
+  const weighted = list.map((source) => ({
+    values: envelopeToEnergySeries(source?.envelope ?? source),
+    weight: Math.max(0, finite(Number(source?.weight), 1)),
+  })).filter((source) => source.values.length > 0 && source.weight > 0);
+  if (!weighted.length) return [];
+  const length = Math.max(...weighted.map((source) => source.values.length));
+  const result = Array.from({ length }, () => 0);
+  const weights = Array.from({ length }, () => 0);
+  for (const source of weighted) {
+    for (let index = 0; index < source.values.length; index += 1) {
+      result[index] += source.values[index] * source.weight;
+      weights[index] += source.weight;
+    }
+  }
+  const normalize = options.normalize === false ? false : true;
+  return result.map((value, index) => normalize && weights[index] > 0 ? value / weights[index] : value);
 }
 
 function mean(values) {
@@ -99,7 +128,8 @@ export function validateBeatWindows(grid, durationSec, windowSec = 10) {
   const windows = [];
   for (let start = 0; start < duration || (duration === 0 && start === 0); start += width) {
     const end = Math.min(duration, start + width);
-    const inside = beats.filter((beat) => beat.timeSec >= start && beat.timeSec <= end);
+    // Half-open windows avoid counting a boundary beat twice.
+    const inside = beats.filter((beat) => beat.timeSec >= start && (beat.timeSec < end || (end === duration && beat.timeSec <= end)));
     const expected = inside.length > 1 ? (inside[inside.length - 1].timeSec - inside[0].timeSec) / (inside.length - 1) : null;
     windows.push({
       startSec: Number(start.toFixed(3)),

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildBeatGrid, estimateTempoCandidates, validateBeatWindows } from "../rhythm-analysis.mjs";
+import { buildBeatGrid, envelopeToEnergySeries, estimateTempoCandidates, mergeEnergySources, validateBeatWindows } from "../rhythm-analysis.mjs";
 
 function periodicEnvelope({ bpm, frameSec, seconds }) {
   const period = 60 / bpm;
@@ -32,4 +32,20 @@ test("beat validation uses ten-second windows", () => {
   assert.deepEqual(windows.map((window) => [window.startSec, window.endSec]), [[0, 10], [10, 20], [20, 21]]);
   assert.equal(windows[0].observedIntervalSec, 0.5);
   assert.equal(windows[1].observedIntervalSec, 0.5);
+});
+
+test("audioFeatures envelope objects adapt to numeric energy and support multi-source merging", () => {
+  const entries = [{ rms: 0.25, peak: 0.5, startSample: 0 }, { rms: 0.75, peak: 1, startSample: 4800 }];
+  assert.deepEqual(envelopeToEnergySeries(entries), [0.25, 0.75]);
+  assert.deepEqual(mergeEnergySources([
+    { envelope: entries },
+    { envelope: [{ rms: 0.75 }, { rms: 0.25 }] },
+  ]), [0.5, 0.5]);
+  assert.deepEqual(estimateTempoCandidates(entries, 0.1), []);
+});
+
+test("beat validation treats ten-second windows as half-open at boundaries", () => {
+  const grid = [0, 10, 20].map((timeSec, index) => ({ index, timeSec }));
+  const windows = validateBeatWindows(grid, 21, 10);
+  assert.deepEqual(windows.map((window) => window.beatCount), [1, 1, 1]);
 });
