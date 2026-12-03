@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { STEM_PARTS } from "../config.mjs";
 import { badRequest, notFound, readJson, safeFileName, sendJson } from "../http.mjs";
 import { publicAsset, publicSong } from "../store.mjs";
-import { analysisInputAssetIds, analysisRevision, bumpAnalysisRevision, supersedeAnalysisJobs } from "../analysis-inputs.mjs";
+import { analysisInputAssetIds, analysisRevision, bumpAnalysisRevision, selectAnalysisTargets, supersedeAnalysisJobs } from "../analysis-inputs.mjs";
 import { downloadYouTubeAudio, validateYouTubeUrl } from "../youtube.mjs";
 
 // assets / stems / audioMeta are server-owned and deliberately absent: PATCH ignores them.
@@ -20,6 +20,7 @@ export function validateSongPatch(body) {
     sections: (v) => list(v, 5000),
     lyricLines: (v) => list(v, 20000),
     futureCodes: (v) => list(v, 20000),
+    clientProjectId: (v) => text(v, 120) && /^[A-Za-z0-9._:-]+$/.test(v),
     rhythm: (v) => v === null || (typeof v === "object" && !Array.isArray(v)),
     confirmedStemParts: (v) => list(v, STEM_PARTS.size) && v.every((part) => STEM_PARTS.has(part)),
     instrumentConfirmationStatus: (v) => v === "pending" || v === "confirmed",
@@ -42,7 +43,7 @@ export function createSongRoutes({ config, store, storage, worker, handleAssetRo
       try { body = await readJson(request, config.maxJsonBytes); } catch { badRequest(response, "JSON body is invalid"); return true; }
       const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : "未命名曲";
       const now = new Date().toISOString();
-      const song = { id: randomUUID(), title, artist: typeof body.artist === "string" ? body.artist.slice(0, 200) : "", youtubeUrl: typeof body.youtubeUrl === "string" ? body.youtubeUrl.slice(0, 500) : "", durationSec: Number.isFinite(body.durationSec) && body.durationSec >= 0 ? body.durationSec : 0, assets: [], stems: [], lyricsText: "", sections: [], lyricLines: [], futureCodes: [], rhythm: null, analysisJobId: null, analysisRevision: 0, instrumentConfirmationStatus: "pending", confirmedStemParts: [], createdAt: now, updatedAt: now };
+      const song = { id: randomUUID(), clientProjectId: typeof body.clientProjectId === "string" ? body.clientProjectId.slice(0, 120) : null, title, artist: typeof body.artist === "string" ? body.artist.slice(0, 200) : "", youtubeUrl: typeof body.youtubeUrl === "string" ? body.youtubeUrl.slice(0, 500) : "", durationSec: Number.isFinite(body.durationSec) && body.durationSec >= 0 ? body.durationSec : 0, assets: [], stems: [], lyricsText: "", sections: [], lyricLines: [], futureCodes: [], rhythm: null, analysisJobId: null, analysisRevision: 0, instrumentConfirmationStatus: "pending", confirmedStemParts: [], createdAt: now, updatedAt: now };
       db.songs.push(song);
       await store.persist();
       sendJson(response, 201, { song: publicSong(song) });
@@ -116,6 +117,10 @@ export function createSongRoutes({ config, store, storage, worker, handleAssetRo
       return true;
     }
     if (request.method === "POST" && parts[3] === "analysis" && parts.length === 4) {
+      if (!selectAnalysisTargets(song).some((target) => target.label === "main")) {
+        sendJson(response, 409, { error: "no_audio_asset", message: "解析前に音源ファイルまたはYouTube音源を取り込んでください" });
+        return true;
+      }
       const revision = analysisRevision(song);
       const inputAssetIds = analysisInputAssetIds(song);
       const matches = (item) => item.songId === song.id && item.analysisRevision === revision && Array.isArray(item.inputAssetIds) && item.inputAssetIds.length === inputAssetIds.length && item.inputAssetIds.every((id, index) => id === inputAssetIds[index]);

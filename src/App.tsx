@@ -37,6 +37,16 @@ type PendingUpload = { localId: string; file: File; kind: AssetKind; part?: Sele
 // Production uses same-origin /api; Vite proxies that route to the local API in development.
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
 const AUTH_TOKEN_KEY = "pulseroom:auth-token";
+const CLIENT_PROJECT_ID_KEY = "pulseroom:client-project-id";
+const API_SONG_ID_KEY = "pulseroom:api-song-id";
+
+function stableClientProjectId(): string {
+  const stored = localStorage.getItem(CLIENT_PROJECT_ID_KEY);
+  if (stored) return stored;
+  const created = globalThis.crypto?.randomUUID?.() ?? `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  localStorage.setItem(CLIENT_PROJECT_ID_KEY, created);
+  return created;
+}
 
 function apiHeaders(token: string | null, json = false): Record<string, string> {
   return { ...(json ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) };
@@ -133,7 +143,8 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [youtubeBusy, setYoutubeBusy] = useState(false);
   const [youtubeError, setYoutubeError] = useState("");
-  const apiSongIdRef = useRef<string | null>(null);
+  const clientProjectIdRef = useRef(stableClientProjectId());
+  const apiSongIdRef = useRef<string | null>(localStorage.getItem(API_SONG_ID_KEY));
   const apiCreateInFlightRef = useRef<Promise<string | null> | null>(null);
   const [apiSongReady, setApiSongReady] = useState(false);
   const pendingUploadsRef = useRef<PendingUpload[]>([]);
@@ -196,6 +207,7 @@ export default function App() {
           return;
         }
         const payload = {
+          clientProjectId: clientProjectIdRef.current,
           title: project.title,
           artist: project.artist,
           youtubeUrl: project.youtubeUrl,
@@ -209,6 +221,14 @@ export default function App() {
           instrumentConfirmationStatus: project.instrumentConfirmationStatus ?? "pending",
         };
         if (!apiSongIdRef.current) {
+          const listResponse = await fetch(`${API_BASE_URL}/api/songs`, { headers: apiHeaders(authToken), signal: controller.signal });
+          if (listResponse.ok) {
+            const listed = await listResponse.json() as { songs?: Array<{ id?: string; clientProjectId?: string | null }> };
+            const existing = listed.songs?.find((song) => song.clientProjectId === clientProjectIdRef.current);
+            if (existing?.id) apiSongIdRef.current = existing.id;
+          }
+        }
+        if (!apiSongIdRef.current) {
           if (!apiCreateInFlightRef.current) {
             apiCreateInFlightRef.current = fetch(`${API_BASE_URL}/api/songs`, { method: "POST", headers: apiHeaders(authToken, true), body: JSON.stringify(payload) })
               .then(async (createdResponse) => {
@@ -221,9 +241,11 @@ export default function App() {
           const createdId = await apiCreateInFlightRef.current;
           if (createdId && !cancelled) {
             apiSongIdRef.current = createdId;
+            localStorage.setItem(API_SONG_ID_KEY, createdId);
             setApiSongReady(true);
           }
         } else {
+          localStorage.setItem(API_SONG_ID_KEY, apiSongIdRef.current);
           const patchResponse = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}`, { method: "PATCH", headers: apiHeaders(authToken, true), body: JSON.stringify(payload), signal: controller.signal });
           if (!patchResponse.ok) throw new Error("API sync failed");
         }
@@ -493,12 +515,12 @@ export default function App() {
     if (apiSongIdRef.current && authToken) {
       void fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}/analysis`, { method: "POST", headers: apiHeaders(authToken, true), body: JSON.stringify({ source: "full-mix-and-confirmed-stems", confirmedStemParts: project.confirmedStemParts ?? [] }) })
         .then(async (response) => {
-          if (!response.ok) throw new Error("analysis job request failed");
-          const body = await response.json() as { job?: { id?: string; status?: string } };
+          const body = await response.json() as { job?: { id?: string; status?: string }; message?: string };
+          if (!response.ok) throw new Error(body.message ?? (response.status === 409 ? "解析前に音源ファイルまたはYouTube音源を取り込んでください" : "API解析ジョブを作成できませんでした。"));
           updateProject({ analysisJobId: body.job?.id ?? localJobId, rhythm: { ...project.rhythm, status: "queued", note: "API解析ジョブを受け付けました。全体ミックスと確認済みステムを統合して処理します。" } });
         })
-        .catch(() => {
-          updateProject({ rhythm: { ...project.rhythm, status: "failed", note: "API解析ジョブを作成できませんでした。接続状態を確認してください。" } });
+        .catch((error) => {
+          updateProject({ rhythm: { ...project.rhythm, status: "failed", note: error instanceof Error ? error.message : "API解析ジョブを作成できませんでした。接続状態を確認してください。" } });
         });
       return;
     }
