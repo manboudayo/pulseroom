@@ -5,7 +5,7 @@
 // stem separation are not implemented and remain explicitly non-final.
 import { execFile } from "node:child_process";
 import { decodeAudioEnvelope } from "./audio-envelope.mjs";
-import { analysisInputAssetIds, analysisRevision, sameAnalysisInputs } from "./analysis-inputs.mjs";
+import { analysisInputAssetIds, analysisRevision, sameAnalysisInputs, selectAnalysisTargets } from "./analysis-inputs.mjs";
 import { analyzeRhythmSources } from "./rhythm-analysis.mjs";
 
 export const PENDING_STAGES = ["tempo-map", "beat-grid", "onset-features", "stem-consensus", "window-validation"];
@@ -56,9 +56,9 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
     if (!song) { await update(job, { status: "failed", error: "song_not_found", finishedAt: now() }); return; }
     await update(job, { status: "running", stage: "metadata", progress: 5, attempts: job.attempts + 1, startedAt: now(), error: null });
     try {
-      const main = [...(song.assets ?? [])].reverse().find((asset) => asset.kind === "audio" && asset.storageKey);
+      const targets = selectAnalysisTargets(song);
+      const main = targets.find((target) => target.label === "main")?.asset;
       if (!main) throw fatal("no_audio_asset", "解析できる音源がアップロードされていません");
-      const targets = [{ label: "main", asset: main }, ...(song.stems ?? []).filter((stem) => stem.storageKey).map((stem) => ({ label: stem.part, asset: stem }))];
       const results = {};
       for (const [index, target] of targets.entries()) {
         results[target.label] = { assetId: target.asset.id, ...summarize(await probe(ffprobePath, storage.absolutePath(target.asset.storageKey))) };

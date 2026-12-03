@@ -6,7 +6,7 @@ import { parseRange } from "../routes/files.mjs";
 import { validateSongPatch } from "../routes/songs.mjs";
 import { publicSong, songBytes, findAsset } from "../store.mjs";
 import { safeFileName } from "../http.mjs";
-import { analysisInputAssetIds, analysisRevision, bumpAnalysisRevision, sameAnalysisInputs, supersedeAnalysisJobs } from "../analysis-inputs.mjs";
+import { analysisInputAssetIds, analysisRevision, bumpAnalysisRevision, sameAnalysisInputs, selectAnalysisTargets, supersedeAnalysisJobs } from "../analysis-inputs.mjs";
 
 const secureEnv = { PULSEROOM_ENV: "production", PULSEROOM_ALLOWED_EMAILS: "a@example.com", PULSEROOM_AUTH_SECRET: "s".repeat(40), PULSEROOM_ALLOWED_ORIGINS: "https://x.pages.dev", PULSEROOM_DEV_LOGIN_CODE: "twelve-chars-ok" };
 
@@ -117,6 +117,7 @@ test("analysis input snapshots are ordered like the worker and invalidate active
     ],
     stems: [{ id: "bass", part: "bass", storageKey: "bass" }],
   };
+  assert.deepEqual(selectAnalysisTargets(song).map(({ label, asset }) => [label, asset.id]), [["main", "new-main"], ["bass", "bass"]]);
   assert.deepEqual(analysisInputAssetIds(song), ["new-main", "bass"]);
   assert.equal(analysisRevision(song), 0);
   assert.equal(bumpAnalysisRevision(song), 1);
@@ -129,7 +130,11 @@ test("analysis input snapshots are ordered like the worker and invalidate active
     { id: "done", songId: "song", status: "succeeded" },
     { id: "other", songId: "other", status: "running" },
   ] } };
-  assert.equal(supersedeAnalysisJobs(store, song), true);
+  song.analysisJobId = "queued";
+  const invalidated = supersedeAnalysisJobs(store, song);
+  assert.equal(invalidated.changed, true);
+  assert.deepEqual(invalidated.supersededIds, ["queued", "running"]);
+  assert.equal(song.analysisJobId, null);
   assert.equal(store.data.jobs[0].status, "superseded");
   assert.equal(store.data.jobs[1].status, "superseded");
   assert.equal(store.data.jobs[2].status, "succeeded");

@@ -1,8 +1,16 @@
-// Shared analysis input identity helpers. Keep this in sync with worker target selection.
-export function analysisInputAssetIds(song) {
+// Shared analysis input identity helpers. The worker and job snapshots must use
+// exactly the same target selection rule.
+export function selectAnalysisTargets(song) {
   const main = [...(song.assets ?? [])].reverse().find((asset) => asset.kind === "audio" && asset.storageKey);
   const stems = (song.stems ?? []).filter((stem) => stem.storageKey);
-  return [main, ...stems].filter(Boolean).map((asset) => asset.id);
+  return [
+    main ? { label: "main", asset: main } : null,
+    ...stems.map((asset) => ({ label: asset.part, asset })),
+  ].filter(Boolean);
+}
+
+export function analysisInputAssetIds(song) {
+  return selectAnalysisTargets(song).map(({ asset }) => asset.id);
 }
 
 export function analysisRevision(song) {
@@ -23,6 +31,7 @@ export function sameAnalysisInputs(left, right) {
 export function supersedeAnalysisJobs(store, song, reason = "analysis_input_changed") {
   const finishedAt = new Date().toISOString();
   let changed = false;
+  const supersededIds = [];
   for (const job of store.data.jobs) {
     if (job.songId !== song.id || !["queued", "running"].includes(job.status)) continue;
     Object.assign(job, {
@@ -32,6 +41,8 @@ export function supersedeAnalysisJobs(store, song, reason = "analysis_input_chan
       updatedAt: finishedAt,
     });
     changed = true;
+    supersededIds.push(job.id);
   }
-  return changed;
+  if (song.analysisJobId && supersededIds.includes(song.analysisJobId)) song.analysisJobId = null;
+  return { changed, supersededIds };
 }
