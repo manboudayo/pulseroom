@@ -4,6 +4,7 @@
 // main audio and confirmed stems. Beat grid, tempo map, onset features and stem
 // separation are NOT implemented here and are reported as `pending`.
 import { execFile } from "node:child_process";
+import { decodeAudioEnvelope } from "./audio-envelope.mjs";
 
 export const PENDING_STAGES = ["tempo-map", "beat-grid", "onset-features", "stem-consensus", "window-validation"];
 
@@ -41,7 +42,7 @@ function summarize(raw) {
   };
 }
 
-export function createWorker({ getStore, persistStore, storage, ffprobePath = "ffprobe", maxAttempts = 3, intervalMs = 5000 }) {
+export function createWorker({ getStore, persistStore, storage, ffprobePath = "ffprobe", ffmpegPath = "ffmpeg", maxAttempts = 3, intervalMs = 5000 }) {
   let running = false;
   const now = () => new Date().toISOString();
 
@@ -74,8 +75,23 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
       }
       if (!alive(job, song)) return;
       song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, warnings };
+      await update(job, { stage: "features", progress: 92 });
+      const featureSources = {};
+      for (const target of targets) {
+        const decoded = await decodeAudioEnvelope(storage.absolutePath(target.asset.storageKey), { ffmpegPath, sampleRate: 48_000, frameSamples: 4_800, maxSeconds: 15 * 60 });
+        featureSources[target.label] = {
+          assetId: target.asset.id,
+          sampleRate: decoded.sampleRate,
+          frameSamples: decoded.frameSamples,
+          frameSec: decoded.frameSec,
+          sampleCount: decoded.sampleCount,
+          durationSec: decoded.durationSec,
+          envelope: decoded.envelope.map(({ rms, peak, startSample }) => ({ rms, peak, startSample })),
+        };
+      }
+      song.audioFeatures = { version: 1, method: "ffmpeg-f32le-rms-peak", generatedAt: now(), sources: featureSources };
       song.updatedAt = now();
-      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, pending: PENDING_STAGES, warnings } });
+      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, pending: PENDING_STAGES, warnings } });
     } catch (error) {
       if (!getStore().jobs.includes(job)) return;
       const code = error instanceof Error ? error.message : "unknown_error";

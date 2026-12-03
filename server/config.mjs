@@ -30,6 +30,7 @@ export function loadConfig(env = process.env) {
     signedUrlTtlSec: intEnv(env, "PULSEROOM_SIGNED_URL_TTL_SEC", 3600),
     jobMaxAttempts: intEnv(env, "PULSEROOM_JOB_MAX_ATTEMPTS", 3),
     ffprobePath: env.PULSEROOM_FFPROBE_PATH ?? "ffprobe",
+    ffmpegPath: env.PULSEROOM_FFMPEG_PATH ?? "ffmpeg",
     loginMaxFailures: 5,
     loginWindowMs: 10 * 60 * 1000,
   };

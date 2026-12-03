@@ -21,7 +21,7 @@ const baseHeaders = createHeaders(config);
 const auth = createAuth(config);
 const store = createStore(config.dataFile);
 const storage = createLocalStorage(dirname(config.dataFile));
-const worker = createWorker({ getStore: () => store.data, persistStore: () => store.persist(), storage, ffprobePath: config.ffprobePath, maxAttempts: config.jobMaxAttempts });
+const worker = createWorker({ getStore: () => store.data, persistStore: () => store.persist(), storage, ffprobePath: config.ffprobePath, ffmpegPath: config.ffmpegPath, maxAttempts: config.jobMaxAttempts });
 
 const ctx = { config, store, storage, auth, worker };
 const handleAuthRoutes = createAuthRoutes(ctx);

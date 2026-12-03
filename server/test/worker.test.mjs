@@ -59,6 +59,7 @@ test("metadata job: probes main + stem, keeps decimals, flags mismatches, does n
   assert.equal(done.status, "succeeded", JSON.stringify(done));
   assert.equal(done.progress, 100);
   assert.equal(done.result.metadataOnly, true);
+  assert.equal(done.result.featureEnvelope, true);
   assert.ok(done.result.pending.includes("beat-grid"));
 
   const { song } = await json(await fetch(`${base}/api/songs/${songId}`));
@@ -70,6 +71,10 @@ test("metadata job: probes main + stem, keeps decimals, flags mismatches, does n
   assert.equal(song.audioMeta.stems.bass.sampleRate, 48000);
   assert.ok(Math.abs(song.audioMeta.stems.bass.durationDeltaSec - 0.5) < 0.01);
   assert.equal(song.audioMeta.warnings.length, 2, "duration + sample-rate mismatch warnings");
+  assert.equal(song.audioFeatures.version, 1);
+  assert.equal(song.audioFeatures.sources.main.frameSec, 0.1);
+  assert.equal(song.audioFeatures.sources.bass.frameSec, 0.1);
+  assert.ok(song.audioFeatures.sources.main.envelope.length >= 20);
   assert.equal(song.rhythm, null, "must not claim a rhythm analysis that was never run");
   assert.equal(song.assets[0].storageKey, undefined);
 });
