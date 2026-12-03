@@ -1,11 +1,12 @@
 // Background job worker. Heavy audio work never runs inside an HTTP request:
 // the API only creates a job, and this single-slot loop processes it.
-// Current scope: ffprobe metadata (duration / sample rate / channels / codec) for the
-// main audio and confirmed stems. Beat grid, tempo map, onset features and stem
-// separation are NOT implemented here and are reported as `pending`.
+// Current scope: ffprobe metadata and envelope-based provisional rhythm results for
+// the main audio and confirmed stems. Onset evidence, final tempo confidence and
+// stem separation are not implemented and remain explicitly non-final.
 import { execFile } from "node:child_process";
 import { decodeAudioEnvelope } from "./audio-envelope.mjs";
 import { analysisInputAssetIds, analysisRevision, sameAnalysisInputs } from "./analysis-inputs.mjs";
+import { analyzeRhythmSources } from "./rhythm-analysis.mjs";
 
 export const PENDING_STAGES = ["tempo-map", "beat-grid", "onset-features", "stem-consensus", "window-validation"];
 
@@ -95,10 +96,13 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         await update(job, { status: "superseded", error: "analysis_input_changed", finishedAt: now() });
         return;
       }
+      const rhythmSources = Object.entries(featureSources).map(([label, source]) => ({ label, envelope: source.envelope, frameSec: source.frameSec }));
+      const rhythm = analyzeRhythmSources(rhythmSources, results.main.durationSec);
       song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, warnings };
       song.audioFeatures = { version: 1, method: "ffmpeg-f32le-rms-peak", generatedAt: now(), sources: featureSources };
+      song.rhythm = rhythm;
       song.updatedAt = now();
-      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, pending: PENDING_STAGES, warnings } });
+      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, rhythmCandidate: true, pending: PENDING_STAGES, warnings } });
     } catch (error) {
       if (!getStore().jobs.includes(job) || job.status === "superseded") return;
       const code = error instanceof Error ? error.message : "unknown_error";

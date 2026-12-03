@@ -101,6 +101,39 @@ export function estimateTempoCandidates(envelope, frameSec, options = {}) {
     .slice(0, Math.max(1, Math.floor(options.limit ?? 5)));
 }
 
+/**
+ * Produce an explicitly provisional rhythm result from envelope sources.
+ * No onset evidence is available yet, so a result is never reported as final.
+ */
+export function analyzeRhythmSources(sources, durationSec, options = {}) {
+  const usable = (Array.isArray(sources) ? sources : []).filter((source) => Array.isArray(source?.envelope) && Number(source?.frameSec) > 0);
+  const frameSec = Number(options.frameSec) > 0 ? Number(options.frameSec) : Number(usable[0]?.frameSec);
+  const merged = mergeEnergySources(usable, options);
+  const candidates = estimateTempoCandidates(merged, frameSec, { minBpm: 40, maxBpm: 240, step: 0.01, limit: options.limit ?? 8 });
+  if (!candidates.length || !Number.isFinite(Number(durationSec))) {
+    return {
+      schemaVersion: 1,
+      algorithmVersion: "envelope-autocorrelation-v1",
+      quality: { overall: "insufficient_evidence", reason: "no_stable_tempo_candidate" },
+      tempo: { status: "insufficient_evidence", bpm: null, candidates },
+      beatGrid: { status: "not_implemented", beats: [] },
+      tempoMap: { status: "not_implemented", segments: [] },
+      windowValidation: { status: "not_implemented", windows: [] },
+    };
+  }
+  const selected = candidates[0];
+  const beats = buildBeatGrid({ bpm: selected.bpm, durationSec: Number(durationSec) });
+  return {
+    schemaVersion: 1,
+    algorithmVersion: "envelope-autocorrelation-v1",
+    quality: { overall: "low_confidence", reason: "onset_and_drift_evidence_not_connected" },
+    tempo: { status: "low_confidence", bpm: selected.bpm, selectedBpm: null, candidates },
+    beatGrid: { status: "low_confidence", source: "tempo_candidate", bpm: selected.bpm, beats },
+    tempoMap: { status: "not_implemented", segments: [] },
+    windowValidation: { status: "not_implemented", windows: validateBeatWindows(beats, Number(durationSec)) },
+  };
+}
+
 /** Create a continuous beat grid; no grid entries are dropped for quiet sections. */
 export function buildBeatGrid({ bpm, offsetSec = 0, durationSec, maxBeats = 100_000 }) {
   const tempo = Number(bpm);

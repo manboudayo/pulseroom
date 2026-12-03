@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildBeatGrid, envelopeToEnergySeries, estimateTempoCandidates, mergeEnergySources, validateBeatWindows } from "../rhythm-analysis.mjs";
+import { analyzeRhythmSources, buildBeatGrid, envelopeToEnergySeries, estimateTempoCandidates, mergeEnergySources, validateBeatWindows } from "../rhythm-analysis.mjs";
 
 function periodicEnvelope({ bpm, frameSec, seconds }) {
   const period = 60 / bpm;
@@ -48,4 +48,14 @@ test("beat validation treats ten-second windows as half-open at boundaries", () 
   const grid = [0, 10, 20].map((timeSec, index) => ({ index, timeSec }));
   const windows = validateBeatWindows(grid, 21, 10);
   assert.deepEqual(windows.map((window) => window.beatCount), [1, 1, 1]);
+});
+
+test("rhythm result exposes a provisional candidate without claiming final analysis", () => {
+  const result = analyzeRhythmSources([{ frameSec: 0.001, envelope: periodicEnvelope({ bpm: 127.35, frameSec: 0.001, seconds: 8 }) }], 8);
+  assert.equal(result.quality.overall, "low_confidence");
+  assert.equal(result.tempo.status, "low_confidence");
+  assert.ok(Math.abs(result.tempo.bpm - 127.35) < 0.2);
+  assert.ok(result.beatGrid.beats.length > 10);
+  assert.equal(result.tempoMap.status, "not_implemented");
+  assert.equal(result.windowValidation.status, "not_implemented");
 });
