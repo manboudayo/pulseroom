@@ -5,7 +5,9 @@
 - [ ] PulseRoom専用のWebDevプロジェクトを作成・接続する
 - [ ] SlotScopeのプロジェクト、公開URL、ソースを変更しない
 - [ ] Manus OAuthまたはメール送信ログインを本番接続する
-- [ ] private storageと曲単位のアクセス制御を実装する
+- [ ] private storageを本番のオブジェクトストレージ（またはWebDev private storage）へ置き換える（`server/storage.mjs` のインターフェースを差し替える）
+- [x] 署名付き再生URL・削除・容量制限・CORS限定・ログインレート制限・本番起動ガードをAPIへ追加する
+- [ ] APIをHTTPSで実際に公開し、`VITE_API_BASE_URL` から到達できることを確認する（デプロイ作業）
 - [x] 許可メール・署名セッション付きAPI土台を追加する
 - [x] フロントエンドから曲メタデータ・歌詞・コード・楽器編成をAPIへ自動同期する
 - [x] API認証トークン入力・ログインUIをフロントエンドへ追加する
@@ -19,6 +21,8 @@
 - [ ] 手動補正値と解析原値を分離保存する
 
 ## Import / stem
+
+- [ ] Frontendの音源・ステム選択をアップロードAPIへ自動接続し、再生は署名URLを使う
 
 - [x] WAV/MP3アップロードAPIのprivate storage土台を追加する（本番公開・署名URLは未接続）
 - [ ] YouTube URL入力からの音源化を許可されたバックエンド経路に接続する

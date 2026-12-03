@@ -1,4 +1,4 @@
-# PulseRoom API（認証なし土台）
+# PulseRoom API
 
 PulseRoom専用のローカルAPI土台です。許可メールアドレスと署名セッションによる認証を追加できる構成にしています。
 
@@ -33,7 +33,24 @@ export PULSEROOM_DEV_LOGIN_CODE="開発確認用コード"
 - `PATCH /api/songs/:id`
 - `POST /api/songs/:id/analysis`
 - `GET /api/jobs/:id`
+- `DELETE /api/songs/:id`（曲・音源ファイル・ジョブを削除）
+- `POST /api/songs/:id/assets`（raw binary。`x-file-name` / `x-asset-kind` / `x-stem-part`。上限は環境変数で設定）
+- `GET /api/songs/:id/assets/:assetId/url`（認証必須。期限付き署名URLを返す）
+- `GET|HEAD /api/files/:token`（署名URLの実体。Bearer不要・Range対応。`<audio>`/`<img>`から直接使える）
+- `DELETE /api/songs/:id/assets/:assetId`
 
-現在は曲メタデータ、歌詞、セクション、コード、楽器編成確認結果、解析ジョブの状態を保存します。音源バイナリのprivate storage、YouTube取得、実音源解析、ステム分離は次の接続対象です。
+署名URLはHMAC＋有効期限（既定1時間）で、メディア以外のMIMEは `attachment` で返します。`storageKey` はAPIレスポンスに含めません。`assets` / `stems` はアップロードAPIだけが書き換えられ、`PATCH /api/songs/:id` では無視されます（保存パス偽造の防止）。
+
+## 本番設定
+
+`PULSEROOM_ENV=production` では、認証設定・`PULSEROOM_ALLOWED_ORIGINS`・12文字以上のログインコードが無いと起動しません。CORSは許可Originだけに限定し、HTTPSはリバースプロキシ（またはホスティング側）で終端します。プロキシ配下では `PULSEROOM_TRUST_PROXY=1` と `PULSEROOM_PUBLIC_API_URL` を設定してください。認証未設定の開発モードは `127.0.0.1` のみで待ち受けます。ログイン失敗は同一IPで10分に5回までです。
+
+## テスト
+
+```bash
+node --test server/test/api.test.mjs
+```
+
+現在は曲メタデータ、歌詞、セクション、コード、楽器編成確認結果、解析ジョブの状態を保存します。音源はローカルディスク（`server/storage.mjs`）に保存します。本番のオブジェクトストレージ置き換え、YouTube取得、実音源解析、ステム分離は次の接続対象です。
 
 本番公開前には開発用ログインコードをメール送信またはOAuthへ置き換え、HTTPS、秘密値管理、CSRF対策、レート制限を追加してください。

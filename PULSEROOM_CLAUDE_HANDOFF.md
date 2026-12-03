@@ -122,6 +122,8 @@ PULSEROOM_DEV_LOGIN_CODE="開発確認用コード"
 - `x-stem-part`指定時、曲のconfirmedStemPartsに含まれなければ拒否
 - 保存メタデータにstorageKey、mimeType、bytes、partを記録
 
+追加済み（2026-12-03）: `DELETE /api/songs/:id`、`DELETE /api/songs/:id/assets/:assetId`、`GET /api/songs/:id/assets/:assetId/url`（署名URL）、`GET|HEAD /api/files/:token`（Range対応）。詳細は `server/README.md`。
+
 現在の解析ジョブはキュー作成まで。実際のFFmpeg/音声特徴量/BPM/ステム解析ワーカーは未接続。
 
 ## 8. 最優先の未実装項目
@@ -161,11 +163,12 @@ URL形式の検証、取得経路の利用規約・許可範囲確認、非同�
 
 ## 9. 重要な既知の問題
 
-- `server/index.mjs`のCORSは開発用に `*`。本番ではFrontendのOriginだけに制限する。
+- CORSは `PULSEROOM_ALLOWED_ORIGINS` で制限済み。未設定かつ非production時のみ `*`。
+- `PATCH /api/songs/:id` は `assets` / `stems` を無視する（サーバー管理）。Frontendが送っていた資料メタデータ同期は反映されなくなったため、アップロードAPI接続（次の作業）で置き換える。
 - 開発用ログインコードは本番利用不可。
 - APIの曲一覧をFrontendが読み込んで既存曲を選択するUIは未実装。現在はlocalStorageのdemo-songを基準に同期する。
 - FrontendのローカルFile object URLはブラウザ固有で、APIにはメタデータしか自動同期されない。アップロードAPIとの自動接続が次の作業。
-- アップロードAPIは保存土台であり、公開用GET/署名URLは未実装。
+- 署名URLはAPI側のみ実装済み。Frontendはまだアップロード・署名URL再生に接続していない。
 - 解析ジョブはqueuedを返すだけでworkerがない。
 - マイクは入力レベル監視までで、リアルタイムBPM・拍・セクション追従は未実装。
 - 自動コード推定、実ステム分離、YouTube処理は未接続。
