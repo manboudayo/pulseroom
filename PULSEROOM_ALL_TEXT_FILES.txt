@@ -12,6 +12,22 @@ PULSEROOM_AUTH_SECRET=replace-with-a-random-secret-at-least-32-chars
 PULSEROOM_DEV_LOGIN_CODE=replace-for-local-development-only
 PULSEROOM_DATA_FILE=server/data/pulseroom.json
 
+# --- Production API (PULSEROOM_ENV=production refuses to start unless these are set) ---
+# PULSEROOM_ENV=production
+# Frontend origin(s) allowed by CORS, comma separated (exact match, no trailing slash)
+# PULSEROOM_ALLOWED_ORIGINS=https://pulseroom.example.com
+# Public HTTPS URL of this API (used to build signed file URLs). Falls back to the request Host.
+# PULSEROOM_PUBLIC_API_URL=https://api.pulseroom.example.com
+# Set to 1 only when running behind a trusted reverse proxy that sets X-Forwarded-For / X-Forwarded-Proto
+# PULSEROOM_TRUST_PROXY=1
+# Bind address. Defaults to 0.0.0.0 when auth is configured, 127.0.0.1 otherwise
+# PULSEROOM_API_HOST=0.0.0.0
+# Storage limits (bytes) and signed URL lifetime (seconds)
+# PULSEROOM_MAX_UPLOAD_BYTES=262144000
+# PULSEROOM_MAX_SONG_BYTES=1073741824
+# PULSEROOM_MAX_TOTAL_BYTES=10737418240
+# PULSEROOM_SIGNED_URL_TTL_SEC=3600
+
 
 ===== .gitignore =====
 
@@ -184,7 +200,9 @@ PULSEROOM_DEV_LOGIN_CODE="開発確認用コード"
 - `x-stem-part`指定時、曲のconfirmedStemPartsに含まれなければ拒否
 - 保存メタデータにstorageKey、mimeType、bytes、partを記録
 
-現在の解析ジョブはキュー作成まで。実際のFFmpeg/音声特徴量/BPM/ステム解析ワーカーは未接続。
+追加済み（2026-12-03）: `DELETE /api/songs/:id`、`DELETE /api/songs/:id/assets/:assetId`、`GET /api/songs/:id/assets/:assetId/url`（署名URL）、`GET|HEAD /api/files/:token`（Range対応）。詳細は `server/README.md`。
+
+現在の解析ジョブは `server/worker.mjs` がffprobeメタデータ（duration / sample rate / channels / codec、ステムとのずれ警告）を `song.audioMeta` に保存するところまで。実際のFFmpeg/音声特徴量/BPM/ステム解析ワーカーは未接続。
 
 ## 8. 最優先の未実装項目
 
@@ -223,12 +241,13 @@ URL形式の検証、取得経路の利用規約・許可範囲確認、非同�
 
 ## 9. 重要な既知の問題
 
-- `server/index.mjs`のCORSは開発用に `*`。本番ではFrontendのOriginだけに制限する。
+- CORSは `PULSEROOM_ALLOWED_ORIGINS` で制限済み。未設定かつ非production時のみ `*`。
+- `PATCH /api/songs/:id` は `assets` / `stems` を無視する（サーバー管理）。Frontendが送っていた資料メタデータ同期は反映されなくなったため、アップロードAPI接続（次の作業）で置き換える。
 - 開発用ログインコードは本番利用不可。
 - APIの曲一覧をFrontendが読み込んで既存曲を選択するUIは未実装。現在はlocalStorageのdemo-songを基準に同期する。
 - FrontendのローカルFile object URLはブラウザ固有で、APIにはメタデータしか自動同期されない。アップロードAPIとの自動接続が次の作業。
-- アップロードAPIは保存土台であり、公開用GET/署名URLは未実装。
-- 解析ジョブはqueuedを返すだけでworkerがない。
+- 署名URLはAPI側のみ実装済み。Frontendはまだアップロード・署名URL再生に接続していない。
+- workerはメタデータ取得のみ。BPM・拍グリッド・テンポマップ・特徴量・ステム分離は未実装（`job.result.pending`）。公開手順は `docs/DEPLOY.md`。
 - マイクは入力レベル監視までで、リアルタイムBPM・拍・セクション追従は未実装。
 - 自動コード推定、実ステム分離、YouTube処理は未接続。
 
@@ -323,20 +342,24 @@ node node_modules/vite/bin/vite.js build
 - [ ] PulseRoom専用のWebDevプロジェクトを作成・接続する
 - [ ] SlotScopeのプロジェクト、公開URL、ソースを変更しない
 - [ ] Manus OAuthまたはメール送信ログインを本番接続する
-- [ ] private storageと曲単位のアクセス制御を実装する
+- [ ] private storageを本番のオブジェクトストレージ（またはWebDev private storage）へ置き換える（`server/storage.mjs` のインターフェースを差し替える）
+- [x] 署名付き再生URL・削除・容量制限・CORS限定・ログインレート制限・本番起動ガードをAPIへ追加する
+- [ ] APIをHTTPSで実際に公開し、`VITE_API_BASE_URL` から到達できることを確認する（デプロイ作業）
 - [x] 許可メール・署名セッション付きAPI土台を追加する
 - [x] フロントエンドから曲メタデータ・歌詞・コード・楽器編成をAPIへ自動同期する
 - [x] API認証トークン入力・ログインUIをフロントエンドへ追加する
 
 ## Analysis jobs
 
-- [ ] 解析ジョブのキュー、進捗、失敗理由、再試行を実装する
+- [x] 解析ジョブのキュー、進捗、失敗理由、再試行を実装する（ffprobeメタデータ段階まで。`server/worker.mjs`）
 - [ ] サーバー側の音声特徴量抽出を実装する
 - [ ] 全体ミックス・ドラム・ベース・ギター・ピアノ・シンセ・ボーカルの合意を実装する
 - [ ] 10秒窓検証を実音源解析へ接続する
 - [ ] 手動補正値と解析原値を分離保存する
 
 ## Import / stem
+
+- [ ] Frontendの音源・ステム選択をアップロードAPIへ自動接続し、再生は署名URLを使う
 
 - [x] WAV/MP3アップロードAPIのprivate storage土台を追加する（本番公開・署名URLは未接続）
 - [ ] YouTube URL入力からの音源化を許可されたバックエンド経路に接続する
@@ -363,6 +386,222 @@ node node_modules/vite/bin/vite.js build
 - [x] 確認済み編成をバックエンドDBへ保存
 - [x] TXT/MD歌詞資料の読み込みと候補タイムライン生成
 - [x] 練習画面から設定を隠し、スワイプで開くUI
+
+
+===== docs/DEPLOY.md =====
+
+# PulseRoom 公開手順（Cloudflare）
+
+構成は2つに分かれます。**Cloudflare Pagesは静的なFrontendだけ**を置けます。APIは常駐Node・ffprobe・書き込み可能なディスクが必要なので、Pagesでは動きません。
+
+| 役割 | 置き場所 | 費用の目安 |
+|---|---|---|
+| Frontend (Vite/React) | Cloudflare Pages | 無料枠 |
+| API (`server/index.mjs` + worker) | 常時起動できるマシン（自宅PC / VPS等）。ffprobe(FFmpeg)が必要 | 自宅PCなら0円 |
+| APIのHTTPS公開 | Cloudflare Tunnel (`cloudflared`) | 無料 |
+
+## 1. GitHubへpush
+
+```bash
+cd <手元のpulseroom>
+git apply --check pulseroom-api-hardening.patch && git am pulseroom-api-hardening.patch
+git push origin master
+```
+
+公開リポジトリです。`.env` や `server/data/` が履歴に無いか確認し、あれば `PULSEROOM_AUTH_SECRET` とログインコードを変更してください。
+
+## 2. APIを起動してHTTPSで公開
+
+```bash
+# 環境変数（値は自分で決める。リポジトリに書かない）
+export PULSEROOM_ENV=production
+export PULSEROOM_ALLOWED_EMAILS="you@example.com"
+export PULSEROOM_AUTH_SECRET="$(openssl rand -hex 32)"
+export PULSEROOM_DEV_LOGIN_CODE="12文字以上のコード"
+export PULSEROOM_ALLOWED_ORIGINS="https://<プロジェクト名>.pages.dev"
+export PULSEROOM_PUBLIC_API_URL="https://<APIの公開URL>"
+export PULSEROOM_TRUST_PROXY=1
+node server/index.mjs
+```
+
+別ターミナルでTunnelを張ります。
+
+- お試し: `cloudflared tunnel --url http://localhost:8787`（`trycloudflare.com` のランダムURL。再起動で変わるので恒久用ではない）
+- 恒久: Cloudflareに登録したドメインで名前付きTunnelを作り、`https://api.<ドメイン>` → `http://localhost:8787` に向ける
+
+`https://<APIの公開URL>/api/health` が `{"ok":true,...}` を返せばAPIは公開できています。
+
+## 3. FrontendをCloudflare Pagesへ
+
+1. Cloudflare → Workers & Pages → Pages → GitHubのリポジトリを接続
+2. Build command: `pnpm install --no-frozen-lockfile && pnpm build`（pnpmが使えなければ `npm install && npm run build`）
+3. Build output directory: `dist`
+4. 環境変数（Build時）: `VITE_API_BASE_URL=https://<APIの公開URL>`
+
+デプロイ後のURL（`https://<プロジェクト名>.pages.dev`）を、手順2の `PULSEROOM_ALLOWED_ORIGINS` に入れてAPIを再起動します。
+
+## 注意
+
+- `pnpm-workspace.yaml` の `allowBuilds: esbuild: set this to true or false` は未記入のプレースホルダに見えます。Pagesのビルドで依存インストールが失敗する場合は、`true` か `false` に直してください。
+- APIを動かしているマシンが止まるとアプリは「ローカル動作」に戻ります（練習画面自体は使えます）。
+- ログインは開発用コード方式のままです。仲間内で使う範囲を超える前にメール/OAuthへ置き換えてください。
+
+
+===== docs/GENTEAM_CHECKLIST.md =====
+
+# Genspark Team作業チェックリスト
+
+## 変更前
+
+- [ ] `CLAUDE.md`、`PULSEROOM_CLAUDE_HANDOFF.md`、`docs/GENTEAM_HANDOFF.md`を読んだ
+- [ ] `server/`を変更対象から除外した
+- [ ] `src/App.tsx`の現状と音声ref/timerの関係を確認した
+- [ ] 変更計画を提示した
+
+## 実装
+
+- [ ] API共通処理を必要に応じて`src/api/client.ts`へ抽出
+- [ ] API/localStorage同期を必要に応じてhookへ抽出
+- [ ] UIを責務ごとのcomponentへ分割
+- [ ] 既存の画面文言、CSS class、操作を維持
+- [ ] 音声再生・ステム・クリック・マイクのrefを壊していない
+
+## 検証
+
+- [ ] `pnpm test:api` — 32 passed
+- [ ] `pnpm build` — success
+- [ ] server全体の`node --check` — success
+- [ ] Previewで曲登録、ログイン、解析表示、歌詞編集、練習プレイヤーを確認
+- [ ] GitHubの変更一覧と、変更しなかったserver一覧を報告
+
+
+===== docs/GENTEAM_HANDOFF.md =====
+
+# Genspark Team向け PulseRoom引き継ぎ
+
+## 目的
+
+PulseRoomは、本人と仲間内数人がバンド練習に使う音楽練習ワークベンチです。曲ごとに音源、YouTube URL、歌詞、資料、ステム、BPM、拍グリッド、クリック、セクション、コードを扱います。
+
+SlotScopeとは完全に別アプリです。SlotScopeのコード、設定、公開URL、データには触れないでください。
+
+## 現在の状態
+
+FrontendはVite + React 19 + TypeScriptで、メインUIは `src/App.tsx`、型は `src/domain/music.ts`、リズムのデモ解析は `src/lib/rhythm.ts`、スタイルは `src/styles.css`です。
+
+BackendはNode.js標準ライブラリで、すでに本番向けのハードニングとサーバー分割が済んでいます。`server/index.mjs`は起動・組み立てだけを担当し、config/http/auth/store/routes/storage/workerへ分割済みです。APIテスト・workerテスト・単体テストの合計32件が成功しています。
+
+最新の重要コミット:
+
+- `9682860` API hardening, signed URLs, delete, quotas
+- `471d2b4` ffprobe metadata worker, retry, recovery
+- `c733904` server refactor into role-specific modules
+- `34c5126` reproducible pnpm esbuild build approval
+
+## 守る設計思想
+
+- ユーザー提供歌詞を正本とし、自動認識は候補にする。
+- BPMは整数に丸めず小数で保持する。
+- 拍推定はスネアだけでなく、全体ミックスと確認済みステムの複数特徴量を統合する。
+- ドラムがない区間も拍グリッドを補間してクリックを継続する。
+- 10秒ごとに中央値、p95、最大偏差、ドリフト、欠落を検証する。
+- ユーザーが曲に含まれる楽器を確定し、確認済みパートだけをステム対象にする。
+- 練習画面では歌詞とコードを最優先し、設定は隠す。
+- 実装できていない解析を「解析済み」と表示しない。
+- 重い音声処理はHTTPリクエスト内で行わず、非同期job/workerにする。
+
+## Genspark Teamに任せる範囲
+
+最初の担当はFrontendの安全な分割だけです。Backendの `server/` は変更禁止です。YouTube取得、実ステム分離、BPMアルゴリズム、認証方式の変更、公開インフラ変更も今回の担当外です。
+
+分割対象は次の候補です。
+
+```text
+src/api/client.ts             API URL、Bearer、fetch共通処理
+src/hooks/usePulseRoomSync.ts localStorage/API同期、ログイン状態
+src/components/TopBar.tsx
+src/components/DashboardView.tsx
+src/components/AnalysisView.tsx
+src/components/PracticeView.tsx
+src/components/LyricsView.tsx
+src/components/AuthPanel.tsx
+```
+
+ただし、動作を変えないため、まず小さな単位で行ってください。状態やrefを過度に分散させず、音声再生の同期、クリック、カウントイン、マイク、タッチスワイプを壊さないことを優先します。
+
+## 完了条件
+
+- `src/App.tsx`の責務が減る。
+- 画面の見た目・操作・localStorage fallback・API同期が変わらない。
+- 認証トークン、API URL、API statusの表示が変わらない。
+- 音源、ステム、クリック、カウントイン、セクションループの挙動が変わらない。
+- `pnpm test:api` が32件すべて成功する。
+- `pnpm build` が成功する。
+- `node --check server/index.mjs` と分割後server全体の構文チェックが成功する。
+- 変更ファイル一覧と、挙動を変えていない根拠をPRまたはコミットメッセージに残す。
+
+## 実行コマンド
+
+```bash
+pnpm install --no-frozen-lockfile
+pnpm test:api
+pnpm build
+find server -type f -name '*.mjs' -print0 | xargs -0 -n1 node --check
+```
+
+## 次の担当へ渡す未実装
+
+Frontend分割後に、PulseRoom APIのHTTPS公開、Frontend音源アップロード接続、署名URL再生、FFmpegメタデータ表示、実BPM/拍解析、ステム分離worker、YouTube取り込み、正式メール/OAuthを順番に行います。
+
+
+===== docs/GENTEAM_TASK_PROMPT.md =====
+
+# Genspark Teamに貼り付ける作業プロンプト
+
+このGitHubリポジトリはPulseRoomです。まず `CLAUDE.md`、`PULSEROOM_CLAUDE_HANDOFF.md`、`docs/GENTEAM_HANDOFF.md`、`README.md`を読んでください。
+
+## 今回の依頼
+
+今回はFrontendの責務分割だけを行ってください。目的は巨大な `src/App.tsx` を、動作を変えずに画面・API同期・認証UIへ分割することです。
+
+最初に変更計画をファイル一覧で示し、その後に実装してください。Backendはすでにテスト済みなので、`server/`、`server/test/`、`docs/DEPLOY.md`、認証仕様、APIのレスポンス仕様は変更しないでください。
+
+## 分割候補
+
+- `src/api/client.ts`: `VITE_API_BASE_URL`、Bearerトークン、JSON fetch共通処理
+- `src/hooks/usePulseRoomSync.ts`: localStorage fallback、API health、曲同期、auth-required状態
+- `src/components/AuthPanel.tsx`: 現在のログイン画面
+- `src/components/TopBar.tsx`: ブランド、API状態、ログアウト
+- `src/components/DashboardView.tsx`: 曲登録、楽器編成、ステム登録、資料
+- `src/components/AnalysisView.tsx`:解析状態、10秒窓
+- `src/components/PracticeView.tsx`:再生、クリック、カウントイン、ステム同期、マイク、設定シート
+- `src/components/LyricsView.tsx`:歌詞、セクション、タイムライン、コード手入力
+
+これは候補です。既存のref、音声要素、AudioContext、タッチ操作、タイマーのライフサイクルを壊さない構成を優先してください。必要なら最初の作業では `src/api/client.ts` と `src/hooks/usePulseRoomSync.ts` だけに留めてください。
+
+## 絶対条件
+
+1. `/home/ubuntu/slotscope`やSlotScope関連設定には触れない。
+2. `server/`は変更しない。
+3. UI表示、文言、操作、localStorage fallback、API同期、認証状態を変更しない。
+4. 実音源解析、YouTube取得、実ステム分離、リアルタイム拍追従を今回追加しない。
+5. 実装できていない機能を解析済みとして表示しない。
+6. 音源再生、ステム同期、クリック、4/8拍カウントイン、セクションループ、縦横切替、マイクレベル表示を壊さない。
+7. テストとビルドを実行し、結果を報告する。
+
+## 完了条件
+
+```bash
+pnpm test:api
+pnpm build
+find server -type f -name '*.mjs' -print0 | xargs -0 -n1 node --check
+```
+
+32件のAPI/worker/unit testが全て成功し、Viteビルドも成功する必要があります。変更前後で画面の挙動が変わっていないことを説明してください。大規模変更になりそうなら、一度停止して変更計画だけを提示してください。
+
+## 重要な設計思想
+
+ユーザーの歌詞を正本にする。BPMは小数を保持する。拍推定はドラムのスネアだけに依存せず、全体ミックスと複数楽器の特徴を統合する。ドラムがない区間も前後の拍グリッドを継続する。10秒窓で偏差を検証する。確認済み楽器だけをステム対象にする。練習中は歌詞とコードを最優先で見せる。
 
 
 ===== index.html =====
@@ -393,6 +632,7 @@ node node_modules/vite/bin/vite.js build
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3001",
     "api": "node server/index.mjs",
+    "test:api": "node --test server/test/unit.test.mjs server/test/api.test.mjs server/test/worker.test.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3001"
   },
@@ -1601,7 +1841,7 @@ snapshots:
 ===== pnpm-workspace.yaml =====
 
 allowBuilds:
-  esbuild: set this to true or false
+  esbuild: true
 
 
 ===== public/manus-routes.json =====
@@ -1611,9 +1851,22 @@ allowBuilds:
 
 ===== server/README.md =====
 
-# PulseRoom API（認証なし土台）
+# PulseRoom API
 
 PulseRoom専用のローカルAPI土台です。許可メールアドレスと署名セッションによる認証を追加できる構成にしています。
+
+## ファイル構成
+
+| ファイル | 役割 |
+|---|---|
+| `index.mjs` | 配線だけ（設定・各モジュール・ルートの組み立てと起動） |
+| `config.mjs` | 環境変数の読み込み、本番起動ガード、定数 |
+| `http.mjs` | レスポンス/CORS/JSON読み取りなどの共通処理 |
+| `auth.mjs` | セッショントークン、署名URLトークン、ログイン試行制限 |
+| `store.mjs` | JSON永続化と、APIへ出す形（`storageKey` を隠す） |
+| `storage.mjs` | ローカルディスクのprivate storage（差し替え口） |
+| `worker.mjs` | 解析ジョブworker（ffprobeメタデータ） |
+| `routes/*.mjs` | `auth` / `files` / `songs` / `assets` / `jobs` のルート |
 
 ## 起動
 
@@ -1646,224 +1899,1294 @@ export PULSEROOM_DEV_LOGIN_CODE="開発確認用コード"
 - `PATCH /api/songs/:id`
 - `POST /api/songs/:id/analysis`
 - `GET /api/jobs/:id`
+- `DELETE /api/songs/:id`（曲・音源ファイル・ジョブを削除）
+- `POST /api/songs/:id/assets`（raw binary。`x-file-name` / `x-asset-kind` / `x-stem-part`。上限は環境変数で設定）
+- `GET /api/songs/:id/assets/:assetId/url`（認証必須。期限付き署名URLを返す）
+- `GET|HEAD /api/files/:token`（署名URLの実体。Bearer不要・Range対応。`<audio>`/`<img>`から直接使える）
+- `DELETE /api/songs/:id/assets/:assetId`
 
-現在は曲メタデータ、歌詞、セクション、コード、楽器編成確認結果、解析ジョブの状態を保存します。音源バイナリのprivate storage、YouTube取得、実音源解析、ステム分離は次の接続対象です。
+署名URLはHMAC＋有効期限（既定1時間）で、メディア以外のMIMEは `attachment` で返します。`storageKey` はAPIレスポンスに含めません。`assets` / `stems` はアップロードAPIだけが書き換えられ、`PATCH /api/songs/:id` では無視されます（保存パス偽造の防止）。
+
+## 本番設定
+
+`PULSEROOM_ENV=production` では、認証設定・`PULSEROOM_ALLOWED_ORIGINS`・12文字以上のログインコードが無いと起動しません。CORSは許可Originだけに限定し、HTTPSはリバースプロキシ（またはホスティング側）で終端します。プロキシ配下では `PULSEROOM_TRUST_PROXY=1` と `PULSEROOM_PUBLIC_API_URL` を設定してください。認証未設定の開発モードは `127.0.0.1` のみで待ち受けます。ログイン失敗は同一IPで10分に5回までです。
+
+## 解析ジョブ（worker）
+
+`POST /api/songs/:id/analysis` はジョブを作るだけで、処理は `server/worker.mjs` が1件ずつ実行します（HTTPリクエスト内では実行しません）。現時点の処理は **ffprobeによるメタデータ取得のみ**です。
+
+- 全体ミックス（最後にアップロードした音源）と確認済みステムの duration / sample rate / channels / codec を `song.audioMeta` に保存（小数秒のまま保持）
+- ステムと全体ミックスの長さ・サンプルレートのずれを `warnings` に記録
+- ジョブ: `queued → running → succeeded | failed`、`progress` / `attempts` / `error` を持つ。タイムアウトのみ自動再試行（`PULSEROOM_JOB_MAX_ATTEMPTS`、既定3）。失敗は `POST /api/jobs/:id/retry` で再実行
+- 解析中のジョブがある曲への再リクエストは、そのジョブを返す
+- 起動時に `running` のまま残ったジョブは `queued` に戻す
+- BPM・拍グリッド・テンポマップ・ステム合意は未実装で、`result.pending` に残る。`song.rhythm` は書き換えない（「解析済み」と誤表示しないため）
+- ffprobeの場所は `PULSEROOM_FFPROBE_PATH`（既定 `ffprobe`）
+
+## テスト
+
+```bash
+node --test server/test/unit.test.mjs server/test/api.test.mjs server/test/worker.test.mjs
+```
+
+workerのテストは `ffmpeg` / `ffprobe` が無い環境ではスキップされます。
+
+現在は曲メタデータ、歌詞、セクション、コード、楽器編成確認結果、解析ジョブの状態を保存します。音源はローカルディスク（`server/storage.mjs`）に保存します。本番のオブジェクトストレージ置き換え、YouTube取得、実音源解析、ステム分離は次の接続対象です。
 
 本番公開前には開発用ログインコードをメール送信またはOAuthへ置き換え、HTTPS、秘密値管理、CSRF対策、レート制限を追加してください。
 
 
-===== server/index.mjs =====
+===== server/auth.mjs =====
 
-import { createServer } from "node:http";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+// Session tokens, signed file-URL tokens, and login throttling.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { sendJson } from "./http.mjs";
 
-const PORT = Number(process.env.PULSEROOM_API_PORT ?? 8787);
-const DATA_FILE = process.env.PULSEROOM_DATA_FILE ?? join(process.cwd(), "server", "data", "pulseroom.json");
-const allowedEmails = new Set((process.env.PULSEROOM_ALLOWED_EMAILS ?? "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean));
-const authSecret = process.env.PULSEROOM_AUTH_SECRET ?? "";
-const devLoginCode = process.env.PULSEROOM_DEV_LOGIN_CODE ?? "";
-const authEnabled = allowedEmails.size > 0 && authSecret.length >= 32;
+const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
-const defaultStore = { songs: [], jobs: [] };
-let store = defaultStore;
-let writeQueue = Promise.resolve();
+export function safeEqual(a, b) {
+  const left = createHash("sha256").update(String(a)).digest();
+  const right = createHash("sha256").update(String(b)).digest();
+  return timingSafeEqual(left, right);
+}
 
-async function loadStore() {
-  try {
-    store = JSON.parse(await readFile(DATA_FILE, "utf8"));
-    if (!Array.isArray(store.songs)) store.songs = [];
-    if (!Array.isArray(store.jobs)) store.jobs = [];
-  } catch {
-    store = structuredClone(defaultStore);
+export function createAuth(config) {
+  const fileSecret = createHash("sha256").update(`${config.authSecret || randomBytes(32).toString("hex")}:pulseroom-file-urls`).digest();
+  const sign = (value) => createHmac("sha256", config.authSecret).update(value).digest("base64url");
+  const signFile = (value) => createHmac("sha256", fileSecret).update(value).digest("base64url");
+  const loginFailures = new Map();
+
+  function createSession(email) {
+    const payload = encode({ email, exp: Date.now() + 1000 * 60 * 60 * 24 * 30 });
+    return `${payload}.${sign(payload)}`;
   }
+  function readSession(request) {
+    const header = request.headers.authorization ?? "";
+    if (!header.startsWith("Bearer ") || !config.authEnabled) return null;
+    const [payload, signature] = header.slice("Bearer ".length).split(".");
+    if (!payload || !signature) return null;
+    try {
+      if (!safeEqual(signature, sign(payload))) return null;
+      const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+      if (typeof data.email !== "string" || !config.allowedEmails.has(data.email) || Number(data.exp) < Date.now()) return null;
+      return { email: data.email };
+    } catch { return null; }
+  }
+  function requireSession(request, response) {
+    if (!config.authEnabled) return { email: "local-dev" };
+    const session = readSession(request);
+    if (!session) {
+      sendJson(response, 401, { error: "unauthorized", message: "許可されたメールアドレスでログインしてください" });
+      return null;
+    }
+    return session;
+  }
+
+  function createFileToken(songId, assetId) {
+    const expiresAt = Date.now() + config.signedUrlTtlSec * 1000;
+    const payload = encode({ s: songId, a: assetId, e: expiresAt });
+    return { token: `${payload}.${signFile(payload)}`, expiresAt };
+  }
+  function readFileToken(token) {
+    const [payload, signature] = String(token).split(".");
+    if (!payload || !signature || !safeEqual(signature, signFile(payload))) return null;
+    try {
+      const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+      if (typeof data.s !== "string" || typeof data.a !== "string" || !(Number(data.e) > Date.now())) return null;
+      return { songId: data.s, assetId: data.a };
+    } catch { return null; }
+  }
+
+  function clientIp(request) {
+    const forwarded = config.trustProxy ? String(request.headers["x-forwarded-for"] ?? "").split(",")[0].trim() : "";
+    return forwarded || request.socket.remoteAddress || "unknown";
+  }
+  function loginBlockedFor(ip) {
+    const entry = loginFailures.get(ip);
+    if (!entry) return 0;
+    if (entry.resetAt <= Date.now()) { loginFailures.delete(ip); return 0; }
+    return entry.count >= config.loginMaxFailures ? Math.ceil((entry.resetAt - Date.now()) / 1000) : 0;
+  }
+  function recordLoginFailure(ip) {
+    const entry = loginFailures.get(ip);
+    if (!entry || entry.resetAt <= Date.now()) loginFailures.set(ip, { count: 1, resetAt: Date.now() + config.loginWindowMs });
+    else entry.count += 1;
+  }
+
+  return { createSession, readSession, requireSession, createFileToken, readFileToken, clientIp, loginBlockedFor, recordLoginFailure, clearLoginFailures: (ip) => loginFailures.delete(ip) };
 }
 
-function persistStore() {
-  writeQueue = writeQueue.then(async () => {
-    await mkdir(dirname(DATA_FILE), { recursive: true });
-    await writeFile(DATA_FILE, JSON.stringify(store, null, 2), "utf8");
-  });
-  return writeQueue;
+
+===== server/config.mjs =====
+
+import { join } from "node:path";
+
+const csv = (value) => String(value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+const intEnv = (env, name, fallback) => { const value = Number(env[name]); return Number.isFinite(value) && value > 0 ? value : fallback; };
+
+export const ASSET_KINDS = new Set(["audio", "image", "lyrics", "analysis", "other"]);
+export const STEM_PARTS = new Set(["mix", "vocal", "drums", "bass", "guitar", "piano", "synth", "strings", "other"]);
+export const INLINE_MIME = /^(audio\/[a-z0-9.+-]+|image\/(png|jpeg|webp|gif))$/;
+
+export function loadConfig(env = process.env) {
+  const allowedEmails = new Set(csv(env.PULSEROOM_ALLOWED_EMAILS).map((email) => email.toLowerCase()));
+  const authSecret = env.PULSEROOM_AUTH_SECRET ?? "";
+  const authEnabled = allowedEmails.size > 0 && authSecret.length >= 32;
+  return {
+    isProduction: env.PULSEROOM_ENV === "production",
+    port: Number(env.PULSEROOM_API_PORT ?? 8787),
+    host: env.PULSEROOM_API_HOST ?? (authEnabled ? "0.0.0.0" : "127.0.0.1"),
+    dataFile: env.PULSEROOM_DATA_FILE ?? join(process.cwd(), "server", "data", "pulseroom.json"),
+    allowedEmails,
+    allowedOrigins: new Set(csv(env.PULSEROOM_ALLOWED_ORIGINS)),
+    authSecret,
+    devLoginCode: env.PULSEROOM_DEV_LOGIN_CODE ?? "",
+    authEnabled,
+    trustProxy: env.PULSEROOM_TRUST_PROXY === "1",
+    publicApiUrl: (env.PULSEROOM_PUBLIC_API_URL ?? "").replace(/\/+$/, ""),
+    maxUploadBytes: intEnv(env, "PULSEROOM_MAX_UPLOAD_BYTES", 250 * 1024 * 1024),
+    maxSongBytes: intEnv(env, "PULSEROOM_MAX_SONG_BYTES", 1024 * 1024 * 1024),
+    maxTotalBytes: intEnv(env, "PULSEROOM_MAX_TOTAL_BYTES", 10 * 1024 * 1024 * 1024),
+    maxJsonBytes: 5 * 1024 * 1024,
+    signedUrlTtlSec: intEnv(env, "PULSEROOM_SIGNED_URL_TTL_SEC", 3600),
+    jobMaxAttempts: intEnv(env, "PULSEROOM_JOB_MAX_ATTEMPTS", 3),
+    ffprobePath: env.PULSEROOM_FFPROBE_PATH ?? "ffprobe",
+    loginMaxFailures: 5,
+    loginWindowMs: 10 * 60 * 1000,
+  };
 }
 
-function sendJson(response, status, payload) {
-  response.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
-    "access-control-expose-headers": "content-length",
-    "x-content-type-options": "nosniff",
-    "access-control-allow-headers": "content-type, authorization, x-file-name, x-asset-kind, x-stem-part",
-  });
+export function productionProblems(config) {
+  if (!config.isProduction) return [];
+  const problems = [];
+  if (!config.authEnabled) problems.push("PULSEROOM_ALLOWED_EMAILS と 32文字以上の PULSEROOM_AUTH_SECRET が必要です");
+  if (config.allowedOrigins.size === 0) problems.push("PULSEROOM_ALLOWED_ORIGINS(FrontendのOrigin)が必要です");
+  if (config.devLoginCode.length < 12) problems.push("PULSEROOM_DEV_LOGIN_CODE は12文字以上にしてください(本番ではメール/OAuthへ置き換える前提の暫定値)");
+  return problems;
+}
+
+
+===== server/http.mjs =====
+
+// HTTP helpers shared by all routes. No business logic here.
+
+export function createHeaders(config) {
+  function corsHeaders(request) {
+    const headers = { vary: "Origin" };
+    const origin = request.headers.origin;
+    if (config.allowedOrigins.size === 0) { if (!config.isProduction) headers["access-control-allow-origin"] = "*"; }
+    else if (origin && config.allowedOrigins.has(origin)) headers["access-control-allow-origin"] = origin;
+    return headers;
+  }
+  return function baseHeaders(request) {
+    const headers = {
+      ...corsHeaders(request),
+      "access-control-expose-headers": "content-length, content-range, accept-ranges",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "cross-origin-resource-policy": "cross-origin",
+    };
+    const forwardedHttps = config.trustProxy && request.headers["x-forwarded-proto"] === "https";
+    if (config.isProduction || forwardedHttps) headers["strict-transport-security"] = "max-age=31536000";
+    return headers;
+  };
+}
+
+export function sendJson(response, status, payload, extraHeaders = {}) {
+  response.writeHead(status, { ...response.pulseHeaders, "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extraHeaders });
   response.end(JSON.stringify(payload));
 }
+export function notFound(response) { sendJson(response, 404, { error: "not_found" }); }
+export function badRequest(response, message) { sendJson(response, 400, { error: "bad_request", message }); }
 
-async function readJson(request) {
-  const chunks = [];
-  for await (const chunk of request) chunks.push(chunk);
-  if (chunks.length === 0) return {};
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
-
-async function readBinary(request, maxBytes = 250 * 1024 * 1024) {
+export async function readJson(request, maxBytes) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > maxBytes) throw new Error("file_too_large");
+    if (size > maxBytes) throw new Error("json_too_large");
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks);
+  if (chunks.length === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function safeFileName(name) {
-  const normalized = String(name || "upload.bin").replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 120);
+export function safeFileName(name) {
+  const normalized = String(name || "upload.bin").replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "").slice(0, 120);
   return normalized || "upload.bin";
 }
 
-function notFound(response) { sendJson(response, 404, { error: "not_found" }); }
-function badRequest(response, message) { sendJson(response, 400, { error: "bad_request", message }); }
-function publicSong(song) { return { ...song, assets: song.assets ?? [], stems: song.stems ?? [], analysisJobId: song.analysisJobId ?? null }; }
+export function publicBase(config, request) {
+  if (config.publicApiUrl) return config.publicApiUrl;
+  const proto = config.trustProxy && request.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+  return `${proto}://${request.headers.host ?? "localhost"}`;
+}
 
-function encode(value) { return Buffer.from(JSON.stringify(value)).toString("base64url"); }
-function sign(value) { return createHmac("sha256", authSecret).update(value).digest("base64url"); }
-function createSession(email) {
-  const payload = encode({ email, exp: Date.now() + 1000 * 60 * 60 * 24 * 30 });
-  return `${payload}.${sign(payload)}`;
-}
-function readSession(request) {
-  const header = request.headers.authorization ?? "";
-  if (!header.startsWith("Bearer ") || !authEnabled) return null;
-  const [payload, signature] = header.slice("Bearer ".length).split(".");
-  if (!payload || !signature) return null;
-  try {
-    const expected = sign(payload);
-    if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
-    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    if (typeof data.email !== "string" || !allowedEmails.has(data.email) || Number(data.exp) < Date.now()) return null;
-    return { email: data.email };
-  } catch { return null; }
-}
-function requireSession(request, response) {
-  if (!authEnabled) return { email: "local-dev" };
-  const session = readSession(request);
-  if (!session) {
-    sendJson(response, 401, { error: "unauthorized", message: "許可されたメールアドレスでログインしてください" });
-    return null;
-  }
-  return session;
-}
+
+===== server/index.mjs =====
+
+// Entry point: wiring only. Behaviour lives in config / http / auth / store / worker / routes.
+import { createServer } from "node:http";
+import { dirname } from "node:path";
+import { loadConfig, productionProblems } from "./config.mjs";
+import { createHeaders, notFound, sendJson } from "./http.mjs";
+import { createAuth } from "./auth.mjs";
+import { createStore } from "./store.mjs";
+import { createLocalStorage } from "./storage.mjs";
+import { createWorker } from "./worker.mjs";
+import { createAuthRoutes } from "./routes/auth.mjs";
+import { createFileRoutes } from "./routes/files.mjs";
+import { createAssetRoutes } from "./routes/assets.mjs";
+import { createSongRoutes } from "./routes/songs.mjs";
+import { createJobRoutes } from "./routes/jobs.mjs";
+
+const config = loadConfig();
+const problems = productionProblems(config);
+if (problems.length > 0) { for (const problem of problems) console.error(`[config] ${problem}`); process.exit(1); }
+
+const baseHeaders = createHeaders(config);
+const auth = createAuth(config);
+const store = createStore(config.dataFile);
+const storage = createLocalStorage(dirname(config.dataFile));
+const worker = createWorker({ getStore: () => store.data, persistStore: () => store.persist(), storage, ffprobePath: config.ffprobePath, maxAttempts: config.jobMaxAttempts });
+
+const ctx = { config, store, storage, auth, worker };
+const handleAuthRoutes = createAuthRoutes(ctx);
+const handleFileRoutes = createFileRoutes(ctx);
+const handleSongRoutes = createSongRoutes({ ...ctx, handleAssetRoutes: createAssetRoutes(ctx) });
+const handleJobRoutes = createJobRoutes(ctx);
 
 async function handle(request, response) {
+  response.pulseHeaders = baseHeaders(request);
   if (request.method === "OPTIONS") {
-    response.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
-    "access-control-expose-headers": "content-length",
-    "x-content-type-options": "nosniff", "access-control-allow-headers": "content-type, authorization" });
+    response.writeHead(204, {
+      ...response.pulseHeaders,
+      "access-control-allow-methods": "GET,HEAD,POST,PATCH,DELETE,OPTIONS",
+      "access-control-allow-headers": "content-type, authorization, range, x-file-name, x-asset-kind, x-stem-part",
+      "access-control-max-age": "600",
+    });
     response.end();
     return;
   }
   const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
   const parts = url.pathname.split("/").filter(Boolean);
 
-  if (request.method === "GET" && url.pathname === "/api/health") {
-    sendJson(response, 200, { ok: true, service: "pulseroom-api", auth: authEnabled ? "allowlist" : "not-configured", time: new Date().toISOString() });
-    return;
-  }
-  if (request.method === "GET" && url.pathname === "/api/auth/status") {
-    const session = readSession(request);
-    sendJson(response, 200, { enabled: authEnabled, authenticated: Boolean(session), email: session?.email ?? null });
-    return;
-  }
-  if (request.method === "POST" && url.pathname === "/api/auth/login") {
-    if (!authEnabled) { sendJson(response, 503, { error: "auth_not_configured", message: "PULSEROOM_ALLOWED_EMAILS と PULSEROOM_AUTH_SECRET を設定してください" }); return; }
-    let body;
-    try { body = await readJson(request); } catch { badRequest(response, "JSON body is invalid"); return; }
-    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    const code = typeof body.code === "string" ? body.code : "";
-    if (!allowedEmails.has(email) || !devLoginCode || code !== devLoginCode) { sendJson(response, 401, { error: "invalid_login" }); return; }
-    sendJson(response, 200, { token: createSession(email), email });
-    return;
-  }
-  if (!requireSession(request, response)) return;
+  // Public routes (no Bearer): health, login, signed file URLs.
+  if (await handleAuthRoutes(request, response, url, parts)) return;
+  if (await handleFileRoutes(request, response, url, parts)) return;
 
-  if (request.method === "GET" && url.pathname === "/api/songs") { sendJson(response, 200, { songs: store.songs.map(publicSong) }); return; }
-  if (request.method === "POST" && url.pathname === "/api/songs") {
-    let body;
-    try { body = await readJson(request); } catch { badRequest(response, "JSON body is invalid"); return; }
-    const title = typeof body.title === "string" && body.title.trim() ? body.title.trim() : "未命名曲";
-    const song = { id: randomUUID(), title, artist: typeof body.artist === "string" ? body.artist : "", youtubeUrl: typeof body.youtubeUrl === "string" ? body.youtubeUrl : "", durationSec: Number.isFinite(body.durationSec) ? body.durationSec : 0, assets: [], stems: [], lyricsText: "", sections: [], lyricLines: [], futureCodes: [], rhythm: null, analysisJobId: null, instrumentConfirmationStatus: "pending", confirmedStemParts: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-    store.songs.push(song);
-    await persistStore();
-    sendJson(response, 201, { song: publicSong(song) });
-    return;
-  }
-  if (parts[0] === "api" && parts[1] === "songs" && parts[2]) {
-    const song = store.songs.find((item) => item.id === parts[2]);
-    if (!song) { notFound(response); return; }
-    if (request.method === "GET" && parts.length === 3) { sendJson(response, 200, { song: publicSong(song) }); return; }
-    if (request.method === "POST" && parts[3] === "assets" && parts.length === 4) {
-      let bytes;
-      try { bytes = await readBinary(request); } catch (error) {
-        if (error instanceof Error && error.message === "file_too_large") { sendJson(response, 413, { error: "file_too_large", message: "ファイルは250MB以下にしてください" }); return; }
-        sendJson(response, 400, { error: "invalid_binary" }); return;
-      }
-      if (bytes.length === 0) { badRequest(response, "ファイルが空です"); return; }
-      const part = request.headers["x-stem-part"] ? String(request.headers["x-stem-part"]) : null;
-      const confirmedParts = Array.isArray(song.confirmedStemParts) ? song.confirmedStemParts : [];
-      if (part && !confirmedParts.includes(part)) { sendJson(response, 400, { error: "stem_part_not_confirmed", message: "確認済み楽器編成にないパートです" }); return; }
-      const kind = request.headers["x-asset-kind"] ? String(request.headers["x-asset-kind"]) : (part ? "audio" : "audio");
-      const name = safeFileName(request.headers["x-file-name"]);
-      const storageKey = join("uploads", song.id, `${randomUUID()}-${name}`);
-      const absolutePath = join(dirname(DATA_FILE), storageKey);
-      await mkdir(dirname(absolutePath), { recursive: true });
-      await writeFile(absolutePath, bytes);
-      const asset = { id: randomUUID(), name, kind, mimeType: request.headers["content-type"] || "application/octet-stream", bytes: bytes.length, storageKey, part: part || undefined, createdAt: new Date().toISOString() };
-      if (part) song.stems = [...(song.stems ?? []).filter((item) => item.part !== part), asset];
-      else song.assets = [...(song.assets ?? []), asset];
-      song.updatedAt = new Date().toISOString();
-      await persistStore();
-      sendJson(response, 201, { asset });
-      return;
-    }
-    if (request.method === "PATCH" && parts.length === 3) {
-      let body;
-      try { body = await readJson(request); } catch { badRequest(response, "JSON body is invalid"); return; }
-      const allowed = ["title", "artist", "youtubeUrl", "durationSec", "assets", "stems", "lyricsText", "sections", "lyricLines", "futureCodes", "rhythm", "confirmedStemParts", "instrumentConfirmationStatus"];
-      for (const key of allowed) if (key in body) song[key] = body[key];
-      song.updatedAt = new Date().toISOString();
-      await persistStore();
-      sendJson(response, 200, { song: publicSong(song) });
-      return;
-    }
-    if (request.method === "POST" && parts[3] === "analysis" && parts.length === 4) {
-      const job = { id: randomUUID(), songId: song.id, type: "audio-analysis", status: "queued", progress: 0, attempts: 0, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-      store.jobs.push(job);
-      song.analysisJobId = job.id;
-      song.updatedAt = new Date().toISOString();
-      await persistStore();
-      sendJson(response, 202, { job });
-      return;
-    }
-  }
-  if (request.method === "GET" && parts[0] === "api" && parts[1] === "jobs" && parts[2]) {
-    const job = store.jobs.find((item) => item.id === parts[2]);
-    if (!job) { notFound(response); return; }
-    sendJson(response, 200, { job });
-    return;
-  }
+  if (!auth.requireSession(request, response)) return;
+  if (await handleSongRoutes(request, response, url, parts)) return;
+  if (await handleJobRoutes(request, response, url, parts)) return;
   notFound(response);
 }
 
-await loadStore();
+await store.load();
+await worker.recover();
 const server = createServer((request, response) => {
-  handle(request, response).catch((error) => { console.error(error); sendJson(response, 500, { error: "internal_error" }); });
+  handle(request, response).catch((error) => { console.error(error); if (!response.headersSent) sendJson(response, 500, { error: "internal_error" }); else response.destroy(); });
 });
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`PulseRoom API listening on http://0.0.0.0:${PORT}`);
-  console.log(authEnabled ? `Allowlist auth enabled for ${allowedEmails.size} configured email(s).` : "Allowlist auth is not configured; local development mode is active.");
+server.listen(config.port, config.host, () => {
+  worker.kick();
+  console.log(`PulseRoom API listening on http://${config.host}:${config.port}${config.isProduction ? " (production)" : ""}`);
+  console.log(config.authEnabled ? `Allowlist auth enabled for ${config.allowedEmails.size} configured email(s).` : "Allowlist auth is not configured; local development mode is active (bound to 127.0.0.1 only).");
 });
+
+
+===== server/routes/assets.mjs =====
+
+import { randomUUID } from "node:crypto";
+import { ASSET_KINDS, STEM_PARTS } from "../config.mjs";
+import { badRequest, notFound, publicBase, safeFileName, sendJson } from "../http.mjs";
+import { findAsset, publicAsset, songBytes, totalBytes } from "../store.mjs";
+
+export function createAssetRoutes({ config, store, storage, auth }) {
+  async function upload(request, response, song) {
+    const kind = request.headers["x-asset-kind"] ? String(request.headers["x-asset-kind"]) : "audio";
+    if (!ASSET_KINDS.has(kind)) { badRequest(response, "x-asset-kind が不正です"); return; }
+    const part = request.headers["x-stem-part"] ? String(request.headers["x-stem-part"]) : null;
+    if (part && !STEM_PARTS.has(part)) { badRequest(response, "x-stem-part が不正です"); return; }
+    const confirmedParts = Array.isArray(song.confirmedStemParts) ? song.confirmedStemParts : [];
+    if (part && !confirmedParts.includes(part)) { sendJson(response, 400, { error: "stem_part_not_confirmed", message: "確認済み楽器編成にないパートです" }); return; }
+
+    const replacing = part ? (song.stems ?? []).find((item) => item.part === part) : null;
+    const replacingBytes = Number(replacing?.bytes) || 0;
+    const songRemaining = config.maxSongBytes - songBytes(song) + replacingBytes;
+    const totalRemaining = config.maxTotalBytes - totalBytes(store.data) + replacingBytes;
+    const limit = Math.min(config.maxUploadBytes, songRemaining, totalRemaining);
+    const declared = Number(request.headers["content-length"]);
+    const tooLarge = () => {
+      const code = limit === config.maxUploadBytes ? "file_too_large" : "storage_quota_exceeded";
+      const message = code === "file_too_large" ? `ファイルは${Math.floor(config.maxUploadBytes / 1024 / 1024)}MB以下にしてください` : "保存容量の上限を超えます";
+      sendJson(response, 413, { error: code, message }, { connection: "close" });
+    };
+    if (limit <= 0 || (Number.isFinite(declared) && declared > limit)) { tooLarge(); return; }
+
+    const assetId = randomUUID();
+    const name = safeFileName(request.headers["x-file-name"]);
+    const storageKey = storage.keyFor(song.id, assetId, name);
+    let stored;
+    try { stored = await storage.put(storageKey, request, limit); }
+    catch (error) {
+      if (error instanceof Error && error.message === "file_too_large") { tooLarge(); return; }
+      sendJson(response, 400, { error: "invalid_binary" }); return;
+    }
+    if (stored.bytes === 0) { await storage.remove(storageKey); badRequest(response, "ファイルが空です"); return; }
+
+    const mimeType = String(request.headers["content-type"] || "application/octet-stream").slice(0, 100);
+    const asset = { id: assetId, name, kind, mimeType, bytes: stored.bytes, storageKey, part: part || undefined, createdAt: new Date().toISOString() };
+    if (part) song.stems = [...(song.stems ?? []).filter((item) => item.part !== part), asset];
+    else song.assets = [...(song.assets ?? []), asset];
+    song.updatedAt = new Date().toISOString();
+    await store.persist();
+    if (replacing?.storageKey) await storage.remove(replacing.storageKey);
+    sendJson(response, 201, { asset: publicAsset(asset) });
+  }
+
+  // Called with the song already resolved; parts = ["api","songs",id,"assets",...]
+  return async function handleAssetRoutes(request, response, song, parts) {
+    if (parts[3] !== "assets") return false;
+    if (request.method === "POST" && parts.length === 4) { await upload(request, response, song); return true; }
+    if (!parts[4]) return false;
+    const asset = findAsset(song, parts[4]);
+    if (!asset) { notFound(response); return true; }
+    if (request.method === "GET" && parts[5] === "url" && parts.length === 6) {
+      const { token, expiresAt } = auth.createFileToken(song.id, asset.id);
+      const path = `/api/files/${token}`;
+      sendJson(response, 200, { url: `${publicBase(config, request)}${path}`, path, expiresAt: new Date(expiresAt).toISOString() });
+      return true;
+    }
+    if (request.method === "DELETE" && parts.length === 5) {
+      song.assets = (song.assets ?? []).filter((item) => item.id !== asset.id);
+      song.stems = (song.stems ?? []).filter((item) => item.id !== asset.id);
+      song.updatedAt = new Date().toISOString();
+      await store.persist();
+      if (asset.storageKey) await storage.remove(asset.storageKey);
+      sendJson(response, 200, { deleted: true });
+      return true;
+    }
+    return false;
+  };
+}
+
+
+===== server/routes/auth.mjs =====
+
+import { badRequest, readJson, sendJson } from "../http.mjs";
+import { safeEqual } from "../auth.mjs";
+
+export function createAuthRoutes({ config, auth }) {
+  return async function handleAuthRoutes(request, response, url) {
+    if (request.method === "GET" && url.pathname === "/api/health") {
+      sendJson(response, 200, { ok: true, service: "pulseroom-api", auth: config.authEnabled ? "allowlist" : "not-configured", time: new Date().toISOString() });
+      return true;
+    }
+    if (request.method === "GET" && url.pathname === "/api/auth/status") {
+      const session = auth.readSession(request);
+      sendJson(response, 200, { enabled: config.authEnabled, authenticated: Boolean(session), email: session?.email ?? null });
+      return true;
+    }
+    if (request.method === "POST" && url.pathname === "/api/auth/login") {
+      if (!config.authEnabled) { sendJson(response, 503, { error: "auth_not_configured", message: "PULSEROOM_ALLOWED_EMAILS と PULSEROOM_AUTH_SECRET を設定してください" }); return true; }
+      const ip = auth.clientIp(request);
+      const retryAfter = auth.loginBlockedFor(ip);
+      if (retryAfter > 0) { sendJson(response, 429, { error: "too_many_attempts", message: "試行回数が多すぎます。しばらく待ってください" }, { "retry-after": String(retryAfter) }); return true; }
+      let body;
+      try { body = await readJson(request, config.maxJsonBytes); } catch { badRequest(response, "JSON body is invalid"); return true; }
+      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+      const code = typeof body.code === "string" ? body.code : "";
+      const codeOk = config.devLoginCode.length > 0 && safeEqual(code, config.devLoginCode);
+      if (!config.allowedEmails.has(email) || !codeOk) { auth.recordLoginFailure(ip); sendJson(response, 401, { error: "invalid_login" }); return true; }
+      auth.clearLoginFailures(ip);
+      sendJson(response, 200, { token: auth.createSession(email), email });
+      return true;
+    }
+    return false;
+  };
+}
+
+
+===== server/routes/files.mjs =====
+
+// Signed-URL file delivery. Authorization is the HMAC token itself, so <audio>/<img> need no Bearer header.
+import { INLINE_MIME } from "../config.mjs";
+import { notFound, safeFileName, sendJson } from "../http.mjs";
+import { findAsset } from "../store.mjs";
+
+export function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header ?? ""));
+  if (!match || (match[1] === "" && match[2] === "")) return null;
+  let start; let end;
+  if (match[1] === "") { const suffix = Number(match[2]); if (suffix === 0) return { invalid: true }; start = Math.max(0, size - suffix); end = size - 1; }
+  else { start = Number(match[1]); end = match[2] === "" ? size - 1 : Math.min(Number(match[2]), size - 1); }
+  if (start > end || start >= size) return { invalid: true };
+  return { start, end };
+}
+
+export function createFileRoutes({ store, storage, auth }) {
+  async function serveFile(request, response, tokenValue) {
+    const grant = auth.readFileToken(tokenValue);
+    if (!grant) { sendJson(response, 403, { error: "invalid_or_expired_url" }); return; }
+    const song = store.data.songs.find((item) => item.id === grant.songId);
+    const asset = song ? findAsset(song, grant.assetId) : null;
+    if (!asset?.storageKey) { notFound(response); return; }
+    let size;
+    try { size = await storage.size(asset.storageKey); } catch { notFound(response); return; }
+    const mime = String(asset.mimeType ?? "").toLowerCase().split(";")[0].trim();
+    const inline = INLINE_MIME.test(mime);
+    const headers = {
+      ...response.pulseHeaders,
+      "content-type": inline ? mime : "application/octet-stream",
+      "content-disposition": `${inline ? "inline" : "attachment"}; filename="${safeFileName(asset.name)}"`,
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cache-control": "private, no-store",
+      "accept-ranges": "bytes",
+    };
+    const range = request.headers.range ? parseRange(request.headers.range, size) : null;
+    if (range?.invalid) { response.writeHead(416, { ...headers, "content-range": `bytes */${size}` }); response.end(); return; }
+    const start = range?.start ?? 0;
+    const end = range?.end ?? size - 1;
+    response.writeHead(range ? 206 : 200, { ...headers, "content-length": size === 0 ? 0 : end - start + 1, ...(range ? { "content-range": `bytes ${start}-${end}/${size}` } : {}) });
+    if (request.method === "HEAD" || size === 0) { response.end(); return; }
+    const stream = storage.open(asset.storageKey, { start, end });
+    stream.on("error", () => response.destroy());
+    response.on("close", () => stream.destroy());
+    stream.pipe(response);
+  }
+
+  return async function handleFileRoutes(request, response, _url, parts) {
+    if ((request.method === "GET" || request.method === "HEAD") && parts[0] === "api" && parts[1] === "files" && parts[2] && parts.length === 3) {
+      await serveFile(request, response, parts[2]);
+      return true;
+    }
+    return false;
+  };
+}
+
+
+===== server/routes/jobs.mjs =====
+
+import { notFound, sendJson } from "../http.mjs";
+
+export function createJobRoutes({ store, worker }) {
+  return async function handleJobRoutes(request, response, _url, parts) {
+    if (!(parts[0] === "api" && parts[1] === "jobs" && parts[2])) return false;
+    const job = store.data.jobs.find((item) => item.id === parts[2]);
+    if (request.method === "POST" && parts[3] === "retry" && parts.length === 4) {
+      if (!job) { notFound(response); return true; }
+      if (job.status !== "failed") { sendJson(response, 409, { error: "job_not_failed" }); return true; }
+      Object.assign(job, { status: "queued", progress: 0, attempts: 0, error: null, errorDetail: null, finishedAt: null, updatedAt: new Date().toISOString() });
+      await store.persist();
+      worker.kick();
+      sendJson(response, 202, { job });
+      return true;
+    }
+    if (request.method === "GET" && parts.length === 3) {
+      if (!job) { notFound(response); return true; }
+      sendJson(response, 200, { job });
+      return true;
+    }
+    return false;
+  };
+}
+
+
+===== server/routes/songs.mjs =====
+
+import { randomUUID } from "node:crypto";
+import { STEM_PARTS } from "../config.mjs";
+import { badRequest, notFound, readJson, sendJson } from "../http.mjs";
+import { publicSong } from "../store.mjs";
+
+// assets / stems / audioMeta are server-owned and deliberately absent: PATCH ignores them.
+export function validateSongPatch(body) {
+  const text = (value, max) => typeof value === "string" && value.length <= max;
+  const list = (value, max) => Array.isArray(value) && value.length <= max;
+  const checks = {
+    title: (v) => text(v, 200) && v.trim().length > 0,
+    artist: (v) => text(v, 200),
+    youtubeUrl: (v) => text(v, 500),
+    durationSec: (v) => Number.isFinite(v) && v >= 0,
+    lyricsText: (v) => text(v, 200_000),
+    sections: (v) => list(v, 5000),
+    lyricLines: (v) => list(v, 20000),
+    futureCodes: (v) => list(v, 20000),
+    rhythm: (v) => v === null || (typeof v === "object" && !Array.isArray(v)),
+    confirmedStemParts: (v) => list(v, STEM_PARTS.size) && v.every((part) => STEM_PARTS.has(part)),
+    instrumentConfirmationStatus: (v) => v === "pending" || v === "confirmed",
+  };
+  const updates = {};
+  for (const [key, check] of Object.entries(checks)) {
+    if (!(key in body)) continue;
+    if (!check(body[key])) return { error: `${key} の値が不正です` };
+    updates[key] = key === "title" ? body[key].trim() : body[key];
+  }
+  return { updates };
+}
+
+export function createSongRoutes({ config, store, storage, worker, handleAssetRoutes }) {
+  const db = store.data;
+  return async function handleSongRoutes(request, response, url, parts) {
+    if (request.method === "GET" && url.pathname === "/api/songs") { sendJson(response, 200, { songs: db.songs.map(publicSong) }); return true; }
+    if (request.method === "POST" && url.pathname === "/api/songs") {
+      let body;
+      try { body = await readJson(request, config.maxJsonBytes); } catch { badRequest(response, "JSON body is invalid"); return true; }
+      const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : "未命名曲";
+      const now = new Date().toISOString();
+      const song = { id: randomUUID(), title, artist: typeof body.artist === "string" ? body.artist.slice(0, 200) : "", youtubeUrl: typeof body.youtubeUrl === "string" ? body.youtubeUrl.slice(0, 500) : "", durationSec: Number.isFinite(body.durationSec) && body.durationSec >= 0 ? body.durationSec : 0, assets: [], stems: [], lyricsText: "", sections: [], lyricLines: [], futureCodes: [], rhythm: null, analysisJobId: null, instrumentConfirmationStatus: "pending", confirmedStemParts: [], createdAt: now, updatedAt: now };
+      db.songs.push(song);
+      await store.persist();
+      sendJson(response, 201, { song: publicSong(song) });
+      return true;
+    }
+    if (!(parts[0] === "api" && parts[1] === "songs" && parts[2])) return false;
+    const song = db.songs.find((item) => item.id === parts[2]);
+    if (!song) { notFound(response); return true; }
+
+    if (request.method === "GET" && parts.length === 3) { sendJson(response, 200, { song: publicSong(song) }); return true; }
+    if (request.method === "DELETE" && parts.length === 3) {
+      db.songs = db.songs.filter((item) => item.id !== song.id);
+      db.jobs = db.jobs.filter((job) => job.songId !== song.id);
+      await store.persist();
+      await storage.removeSong(song.id);
+      sendJson(response, 200, { deleted: true });
+      return true;
+    }
+    if (await handleAssetRoutes(request, response, song, parts)) return true;
+    if (request.method === "PATCH" && parts.length === 3) {
+      let body;
+      try { body = await readJson(request, config.maxJsonBytes); } catch (error) {
+        if (error instanceof Error && error.message === "json_too_large") { sendJson(response, 413, { error: "json_too_large" }); return true; }
+        badRequest(response, "JSON body is invalid"); return true;
+      }
+      const result = validateSongPatch(body);
+      if (result.error) { badRequest(response, result.error); return true; }
+      Object.assign(song, result.updates);
+      song.updatedAt = new Date().toISOString();
+      await store.persist();
+      sendJson(response, 200, { song: publicSong(song) });
+      return true;
+    }
+    if (request.method === "POST" && parts[3] === "analysis" && parts.length === 4) {
+      const active = db.jobs.find((item) => item.songId === song.id && (item.status === "queued" || item.status === "running"));
+      if (active) { sendJson(response, 202, { job: active, reused: true }); return true; }
+      const now = new Date().toISOString();
+      const job = { id: randomUUID(), songId: song.id, type: "audio-analysis", status: "queued", stage: "metadata", progress: 0, attempts: 0, maxAttempts: config.jobMaxAttempts, error: null, result: null, createdAt: now, updatedAt: now };
+      db.jobs.push(job);
+      song.analysisJobId = job.id;
+      song.updatedAt = now;
+      await store.persist();
+      worker.kick();
+      sendJson(response, 202, { job });
+      return true;
+    }
+    return false;
+  };
+}
+
+
+===== server/storage.mjs =====
+
+// Local-disk private storage. All access goes through this module so that it can be
+// swapped for an object-storage implementation (S3/R2 etc.) without touching routes.
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, rm, stat } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+
+export function createLocalStorage(rootDir) {
+  const root = resolve(rootDir);
+
+  function resolveKey(key) {
+    const absolute = resolve(root, key);
+    if (absolute !== root && !absolute.startsWith(root + sep)) throw new Error("invalid_storage_key");
+    return absolute;
+  }
+
+  return {
+    keyFor(songId, assetId, name) { return join("uploads", songId, `${assetId}-${name}`); },
+
+    // Streams the request body to disk and aborts as soon as maxBytes is exceeded.
+    async put(key, source, maxBytes) {
+      const target = resolveKey(key);
+      await mkdir(dirname(target), { recursive: true });
+      const out = createWriteStream(target);
+      let size = 0;
+      try {
+        await new Promise((resolveDone, reject) => {
+          out.on("error", reject);
+          out.on("finish", resolveDone);
+          source.on("error", reject);
+          source.on("data", (chunk) => {
+            size += chunk.length;
+            if (size > maxBytes) { reject(new Error("file_too_large")); source.unpipe(out); out.destroy(); return; }
+          });
+          source.pipe(out);
+        });
+      } catch (error) {
+        out.destroy();
+        await rm(target, { force: true });
+        throw error;
+      }
+      return { bytes: size };
+    },
+
+    absolutePath(key) { return resolveKey(key); },
+    async size(key) { return (await stat(resolveKey(key))).size; },
+    open(key, range) { return createReadStream(resolveKey(key), range); },
+    async remove(key) { await rm(resolveKey(key), { force: true }); },
+    async removeSong(songId) { await rm(resolveKey(join("uploads", songId)), { recursive: true, force: true }); },
+  };
+}
+
+
+===== server/store.mjs =====
+
+// JSON-file persistence plus the shape of what the API exposes.
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+
+export function createStore(dataFile) {
+  const data = { songs: [], jobs: [] };
+  let writeQueue = Promise.resolve();
+
+  return {
+    data,
+    async load() {
+      try {
+        const parsed = JSON.parse(await readFile(dataFile, "utf8"));
+        data.songs = Array.isArray(parsed.songs) ? parsed.songs : [];
+        data.jobs = Array.isArray(parsed.jobs) ? parsed.jobs : [];
+      } catch {
+        data.songs = []; data.jobs = [];
+      }
+    },
+    persist() {
+      writeQueue = writeQueue.then(async () => {
+        await mkdir(dirname(dataFile), { recursive: true });
+        const temp = `${dataFile}.${process.pid}.tmp`;
+        await writeFile(temp, JSON.stringify(data, null, 2), "utf8");
+        await rename(temp, dataFile);
+      });
+      return writeQueue;
+    },
+  };
+}
+
+// storageKey is a server-side path and must never leave the API.
+export function publicAsset(asset) { const { storageKey: _storageKey, ...rest } = asset; return rest; }
+export function publicSong(song) {
+  return { ...song, assets: (song.assets ?? []).map(publicAsset), stems: (song.stems ?? []).map(publicAsset), analysisJobId: song.analysisJobId ?? null };
+}
+export function songBytes(song) { return [...(song.assets ?? []), ...(song.stems ?? [])].reduce((sum, asset) => sum + (Number(asset.bytes) || 0), 0); }
+export function totalBytes(data) { return data.songs.reduce((sum, song) => sum + songBytes(song), 0); }
+export function findAsset(song, assetId) {
+  return (song.assets ?? []).find((item) => item.id === assetId) ?? (song.stems ?? []).find((item) => item.id === assetId) ?? null;
+}
+
+
+===== server/test/api.test.mjs =====
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, readdir } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const serverFile = fileURLToPath(new URL("../index.mjs", import.meta.url));
+const EMAIL = "owner@example.com";
+const CODE = "test-login-code-123";
+const ORIGIN = "https://pulseroom.example.com";
+
+let child; let base; let dataDir; let token; let songId;
+
+async function freePort() {
+  return new Promise((resolve) => { const s = createServer(); s.listen(0, () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+}
+async function startServer(env) {
+  const port = await freePort();
+  const proc = spawn(process.execPath, [serverFile], { env: { ...process.env, PULSEROOM_API_PORT: String(port), ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("server did not start")), 5000);
+    proc.stdout.on("data", (d) => { if (String(d).includes("listening")) { clearTimeout(timer); resolve(); } });
+    proc.on("exit", (code) => { clearTimeout(timer); reject(new Error(`server exited early (${code})`)); });
+  });
+  return { proc, base: `http://127.0.0.1:${port}` };
+}
+const auth = (extra = {}) => ({ authorization: `Bearer ${token}`, ...extra });
+const json = (res) => res.json();
+
+before(async () => {
+  dataDir = await mkdtemp(join(tmpdir(), "pulseroom-test-"));
+  ({ proc: child, base } = await startServer({
+    PULSEROOM_DATA_FILE: join(dataDir, "pulseroom.json"),
+    PULSEROOM_ALLOWED_EMAILS: EMAIL,
+    PULSEROOM_AUTH_SECRET: "a".repeat(40),
+    PULSEROOM_DEV_LOGIN_CODE: CODE,
+    PULSEROOM_ALLOWED_ORIGINS: ORIGIN,
+    PULSEROOM_MAX_UPLOAD_BYTES: String(1024 * 1024),
+    PULSEROOM_MAX_SONG_BYTES: String(1536 * 1024),
+    PULSEROOM_SIGNED_URL_TTL_SEC: "3600",
+  }));
+});
+after(async () => { child?.kill(); await rm(dataDir, { recursive: true, force: true }); });
+
+test("health is public", async () => {
+  const res = await fetch(`${base}/api/health`);
+  assert.equal(res.status, 200);
+  assert.equal((await json(res)).auth, "allowlist");
+});
+
+test("unauthenticated data API returns 401", async () => {
+  for (const [method, path] of [["GET", "/api/songs"], ["POST", "/api/songs"], ["GET", "/api/jobs/x"], ["DELETE", "/api/songs/x"]]) {
+    const res = await fetch(`${base}${path}`, { method });
+    assert.equal(res.status, 401, `${method} ${path}`);
+  }
+});
+
+test("login: wrong code rejected, correct code returns token", async () => {
+  const bad = await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: EMAIL, code: "nope" }) });
+  assert.equal(bad.status, 401);
+  const good = await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: EMAIL, code: CODE }) });
+  assert.equal(good.status, 200);
+  token = (await json(good)).token;
+  assert.ok(token);
+});
+
+test("tampered bearer token is rejected", async () => {
+  const res = await fetch(`${base}/api/songs`, { headers: { authorization: `Bearer ${token.slice(0, -2)}xx` } });
+  assert.equal(res.status, 401);
+});
+
+test("CORS: preflight allows upload headers for the configured origin only", async () => {
+  const ok = await fetch(`${base}/api/songs/x/assets`, { method: "OPTIONS", headers: { origin: ORIGIN } });
+  assert.equal(ok.status, 204);
+  assert.equal(ok.headers.get("access-control-allow-origin"), ORIGIN);
+  assert.match(ok.headers.get("access-control-allow-headers"), /x-file-name/);
+  assert.match(ok.headers.get("access-control-allow-methods"), /DELETE/);
+  const other = await fetch(`${base}/api/health`, { headers: { origin: "https://evil.example.com" } });
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
+});
+
+test("create song, PATCH validates input and ignores server-owned fields", async () => {
+  const created = await fetch(`${base}/api/songs`, { method: "POST", headers: auth({ "content-type": "application/json" }), body: JSON.stringify({ title: "テスト曲" }) });
+  assert.equal(created.status, 201);
+  songId = (await json(created)).song.id;
+  const patch = (body) => fetch(`${base}/api/songs/${songId}`, { method: "PATCH", headers: auth({ "content-type": "application/json" }), body: JSON.stringify(body) });
+  assert.equal((await patch({ title: 123 })).status, 400);
+  assert.equal((await patch({ durationSec: -1 })).status, 400);
+  assert.equal((await patch({ confirmedStemParts: ["../etc"] })).status, 400);
+  const forged = await patch({ lyricsText: "歌詞", assets: [{ id: "evil", name: "x", kind: "audio", mimeType: "audio/wav", bytes: 1, storageKey: "../../../../etc/passwd" }] });
+  assert.equal(forged.status, 200);
+  const song = (await json(forged)).song;
+  assert.equal(song.lyricsText, "歌詞");
+  assert.deepEqual(song.assets, []);
+  const url = await fetch(`${base}/api/songs/${songId}/assets/evil/url`, { headers: auth() });
+  assert.equal(url.status, 404);
+});
+
+test("upload validation: bad kind, unconfirmed stem, empty body", async () => {
+  const up = (headers, body) => fetch(`${base}/api/songs/${songId}/assets`, { method: "POST", headers: auth(headers), body });
+  assert.equal((await up({ "x-asset-kind": "exe" }, Buffer.from("a"))).status, 400);
+  const stem = await up({ "x-stem-part": "bass", "content-type": "audio/wav" }, Buffer.from("a"));
+  assert.equal(stem.status, 400);
+  assert.equal((await json(stem)).error, "stem_part_not_confirmed");
+  assert.equal((await up({ "content-type": "audio/wav" }, Buffer.alloc(0))).status, 400);
+});
+
+let assetId; const payload = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
+
+test("upload audio, signed URL serves full body and Range", async () => {
+  const up = await fetch(`${base}/api/songs/${songId}/assets`, { method: "POST", headers: auth({ "content-type": "audio/wav", "x-file-name": "../../evil name.wav", "x-asset-kind": "audio" }), body: payload });
+  assert.equal(up.status, 201);
+  const { asset } = await json(up);
+  assetId = asset.id;
+  assert.equal(asset.bytes, payload.length);
+  assert.equal(asset.storageKey, undefined, "storageKey must not leak");
+  assert.ok(!asset.name.includes("/"));
+
+  const signed = await json(await fetch(`${base}/api/songs/${songId}/assets/${assetId}/url`, { headers: auth() }));
+  assert.match(signed.url, /\/api\/files\//);
+  const full = await fetch(signed.url); // no Authorization header on purpose
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get("content-type"), "audio/wav");
+  assert.equal(full.headers.get("accept-ranges"), "bytes");
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), payload);
+
+  const partial = await fetch(signed.url, { headers: { range: "bytes=10-19" } });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get("content-range"), `bytes 10-19/${payload.length}`);
+  assert.deepEqual(Buffer.from(await partial.arrayBuffer()), payload.subarray(10, 20));
+  const suffix = await fetch(signed.url, { headers: { range: "bytes=-5" } });
+  assert.deepEqual(Buffer.from(await suffix.arrayBuffer()), payload.subarray(payload.length - 5));
+  const bad = await fetch(signed.url, { headers: { range: `bytes=${payload.length + 5}-` } });
+  assert.equal(bad.status, 416);
+  const head = await fetch(signed.url, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-length"), String(payload.length));
+});
+
+test("signed URL: tampered token rejected, unknown token rejected", async () => {
+  const signed = await json(await fetch(`${base}/api/songs/${songId}/assets/${assetId}/url`, { headers: auth() }));
+  const tampered = signed.url.slice(0, -3) + "AAA";
+  assert.equal((await fetch(tampered)).status, 403);
+  assert.equal((await fetch(`${base}/api/files/garbage`)).status, 403);
+});
+
+test("non-media mime is served as attachment (no inline html/svg)", async () => {
+  const up = await fetch(`${base}/api/songs/${songId}/assets`, { method: "POST", headers: auth({ "content-type": "text/html", "x-file-name": "a.html", "x-asset-kind": "other" }), body: Buffer.from("<script>alert(1)</script>") });
+  const { asset } = await json(up);
+  const signed = await json(await fetch(`${base}/api/songs/${songId}/assets/${asset.id}/url`, { headers: auth() }));
+  const res = await fetch(signed.url);
+  assert.equal(res.headers.get("content-type"), "application/octet-stream");
+  assert.match(res.headers.get("content-disposition"), /^attachment/);
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  await fetch(`${base}/api/songs/${songId}/assets/${asset.id}`, { method: "DELETE", headers: auth() });
+});
+
+test("size limits: per-file and per-song quota", async () => {
+  const big = await fetch(`${base}/api/songs/${songId}/assets`, { method: "POST", headers: auth({ "content-type": "audio/wav" }), body: Buffer.alloc(1024 * 1024 + 1) });
+  assert.equal(big.status, 413);
+  assert.equal((await json(big)).error, "file_too_large");
+  // per-song cap is 1.5MB: one 1MB file fits, a second does not
+  const one = await fetch(`${base}/api/songs/${songId}/assets`, { method: "POST", headers: auth({ "content-type": "audio/wav" }), body: Buffer.alloc(1024 * 1024) });
+  assert.equal(one.status, 201);
+  const oneId = (await json(one)).asset.id;
+  const two = await fetch(`${base}/api/songs/${songId}/assets`, { method: "POST", headers: auth({ "content-type": "audio/wav" }), body: Buffer.alloc(1024 * 1024) });
+  assert.equal(two.status, 413);
+  assert.equal((await json(two)).error, "storage_quota_exceeded");
+  await fetch(`${base}/api/songs/${songId}/assets/${oneId}`, { method: "DELETE", headers: auth() });
+});
+
+test("stem upload replaces the previous file for the same part", async () => {
+  await fetch(`${base}/api/songs/${songId}`, { method: "PATCH", headers: auth({ "content-type": "application/json" }), body: JSON.stringify({ confirmedStemParts: ["bass"], instrumentConfirmationStatus: "confirmed" }) });
+  const put = () => fetch(`${base}/api/songs/${songId}/assets`, { method: "POST", headers: auth({ "content-type": "audio/wav", "x-stem-part": "bass", "x-file-name": "bass.wav" }), body: Buffer.from("stem") });
+  const first = await json(await put());
+  const second = await json(await put());
+  assert.notEqual(first.asset.id, second.asset.id);
+  const song = (await json(await fetch(`${base}/api/songs/${songId}`, { headers: auth() }))).song;
+  assert.equal(song.stems.length, 1);
+  const files = await readdir(join(dataDir, "uploads", songId));
+  assert.equal(files.filter((f) => f.endsWith("bass.wav")).length, 1, "old stem file must be removed from disk");
+});
+
+test("delete asset removes file; signed URL then 404", async () => {
+  const signed = await json(await fetch(`${base}/api/songs/${songId}/assets/${assetId}/url`, { headers: auth() }));
+  const del = await fetch(`${base}/api/songs/${songId}/assets/${assetId}`, { method: "DELETE", headers: auth() });
+  assert.equal(del.status, 200);
+  assert.equal((await fetch(signed.url)).status, 404);
+});
+
+test("delete song removes its files and jobs", async () => {
+  const job = await fetch(`${base}/api/songs/${songId}/analysis`, { method: "POST", headers: auth({ "content-type": "application/json" }), body: "{}" });
+  assert.equal(job.status, 202);
+  const jobId = (await json(job)).job.id;
+  const del = await fetch(`${base}/api/songs/${songId}`, { method: "DELETE", headers: auth() });
+  assert.equal(del.status, 200);
+  assert.equal((await fetch(`${base}/api/songs/${songId}`, { headers: auth() })).status, 404);
+  assert.equal((await fetch(`${base}/api/jobs/${jobId}`, { headers: auth() })).status, 404);
+  await assert.rejects(readdir(join(dataDir, "uploads", songId)));
+});
+
+test("login rate limit returns 429 after repeated failures", async () => {
+  let last;
+  for (let i = 0; i < 6; i += 1) last = await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: EMAIL, code: `wrong-${i}` }) });
+  assert.equal(last.status, 429);
+  assert.ok(last.headers.get("retry-after"));
+});
+
+test("production mode refuses to start without auth/origins", async () => {
+  const proc = spawn(process.execPath, [serverFile], { env: { ...process.env, PULSEROOM_ENV: "production", PULSEROOM_API_PORT: String(await freePort()), PULSEROOM_DATA_FILE: join(dataDir, "x.json") }, stdio: "ignore" });
+  const code = await new Promise((resolve) => proc.on("exit", resolve));
+  assert.equal(code, 1);
+});
+
+test("signed URL expires", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pulseroom-ttl-"));
+  const { proc, base: b } = await startServer({ PULSEROOM_DATA_FILE: join(dir, "p.json"), PULSEROOM_SIGNED_URL_TTL_SEC: "1" });
+  try {
+    const song = (await json(await fetch(`${b}/api/songs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "ttl" }) }))).song;
+    const { asset } = await json(await fetch(`${b}/api/songs/${song.id}/assets`, { method: "POST", headers: { "content-type": "audio/wav" }, body: Buffer.from("abc") }));
+    const { url } = await json(await fetch(`${b}/api/songs/${song.id}/assets/${asset.id}/url`));
+    assert.equal((await fetch(url)).status, 200);
+    await new Promise((r) => setTimeout(r, 1300));
+    assert.equal((await fetch(url)).status, 403);
+  } finally { proc.kill(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test("auth-less dev mode binds to loopback only", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pulseroom-dev-"));
+  const { proc, base: b } = await startServer({ PULSEROOM_DATA_FILE: join(dir, "p.json"), PULSEROOM_ALLOWED_EMAILS: "", PULSEROOM_AUTH_SECRET: "" });
+  try {
+    assert.equal((await fetch(`${b}/api/health`)).status, 200);
+    const probe = await new Promise((resolve) => {
+      const { port } = new URL(b);
+      const { request } = awaitHttp();
+      request({ host: externalAddress(), port, path: "/api/health", timeout: 1000 }, () => resolve("reachable")).on("error", () => resolve("refused")).on("timeout", function () { this.destroy(); }).end();
+    });
+    assert.notEqual(probe, "reachable");
+  } finally { proc.kill(); await rm(dir, { recursive: true, force: true }); }
+});
+import http from "node:http";
+import { networkInterfaces } from "node:os";
+function awaitHttp() { return http; }
+function externalAddress() {
+  for (const list of Object.values(networkInterfaces())) for (const n of list ?? []) if (n.family === "IPv4" && !n.internal) return n.address;
+  return "127.0.0.2"; // fallback: another loopback alias is still not 127.0.0.1-bound
+}
+
+
+===== server/test/unit.test.mjs =====
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { loadConfig, productionProblems } from "../config.mjs";
+import { createAuth, safeEqual } from "../auth.mjs";
+import { parseRange } from "../routes/files.mjs";
+import { validateSongPatch } from "../routes/songs.mjs";
+import { publicSong, songBytes, findAsset } from "../store.mjs";
+import { safeFileName } from "../http.mjs";
+
+const secureEnv = { PULSEROOM_ENV: "production", PULSEROOM_ALLOWED_EMAILS: "a@example.com", PULSEROOM_AUTH_SECRET: "s".repeat(40), PULSEROOM_ALLOWED_ORIGINS: "https://x.pages.dev", PULSEROOM_DEV_LOGIN_CODE: "twelve-chars-ok" };
+
+test("config: defaults, loopback bind without auth, production guard", () => {
+  const dev = loadConfig({});
+  assert.equal(dev.authEnabled, false);
+  assert.equal(dev.host, "127.0.0.1");
+  assert.equal(dev.maxUploadBytes, 250 * 1024 * 1024);
+  assert.deepEqual(productionProblems(dev), []);
+  assert.equal(productionProblems(loadConfig({ PULSEROOM_ENV: "production" })).length, 3);
+  const ok = loadConfig(secureEnv);
+  assert.deepEqual(productionProblems(ok), []);
+  assert.equal(ok.host, "0.0.0.0");
+  assert.equal(loadConfig({ ...secureEnv, PULSEROOM_AUTH_SECRET: "short" }).authEnabled, false);
+  assert.equal(loadConfig({ PULSEROOM_MAX_UPLOAD_BYTES: "abc" }).maxUploadBytes, 250 * 1024 * 1024, "invalid numbers fall back");
+});
+
+test("auth: session round trip, tampering and expiry-free allowlist", () => {
+  const config = loadConfig(secureEnv);
+  const auth = createAuth(config);
+  const token = auth.createSession("a@example.com");
+  const req = (t) => ({ headers: { authorization: `Bearer ${t}` } });
+  assert.deepEqual(auth.readSession(req(token)), { email: "a@example.com" });
+  assert.equal(auth.readSession(req(token + "x")), null);
+  assert.equal(auth.readSession({ headers: {} }), null);
+  const other = createAuth(loadConfig({ ...secureEnv, PULSEROOM_AUTH_SECRET: "t".repeat(40) }));
+  assert.equal(other.readSession(req(token)), null, "token from another secret is rejected");
+  assert.equal(createAuth(loadConfig({ ...secureEnv, PULSEROOM_ALLOWED_EMAILS: "b@example.com" })).readSession(req(token)), null, "email removed from allowlist");
+});
+
+test("auth: file tokens bind song+asset and are not interchangeable with sessions", () => {
+  const auth = createAuth(loadConfig(secureEnv));
+  const { token } = auth.createFileToken("song1", "asset1");
+  assert.deepEqual(auth.readFileToken(token), { songId: "song1", assetId: "asset1" });
+  assert.equal(auth.readSession({ headers: { authorization: `Bearer ${token}` } }), null);
+  assert.equal(auth.readFileToken(auth.createSession("a@example.com")), null);
+});
+
+test("auth: login throttling window", () => {
+  const auth = createAuth(loadConfig(secureEnv));
+  for (let i = 0; i < 4; i += 1) auth.recordLoginFailure("1.1.1.1");
+  assert.equal(auth.loginBlockedFor("1.1.1.1"), 0);
+  auth.recordLoginFailure("1.1.1.1");
+  assert.ok(auth.loginBlockedFor("1.1.1.1") > 0);
+  assert.equal(auth.loginBlockedFor("2.2.2.2"), 0);
+  auth.clearLoginFailures("1.1.1.1");
+  assert.equal(auth.loginBlockedFor("1.1.1.1"), 0);
+});
+
+test("safeEqual works for different lengths", () => {
+  assert.equal(safeEqual("abc", "abc"), true);
+  assert.equal(safeEqual("abc", "abcd"), false);
+  assert.equal(safeEqual("", "x"), false);
+});
+
+test("parseRange", () => {
+  assert.deepEqual(parseRange("bytes=0-9", 100), { start: 0, end: 9 });
+  assert.deepEqual(parseRange("bytes=90-", 100), { start: 90, end: 99 });
+  assert.deepEqual(parseRange("bytes=-10", 100), { start: 90, end: 99 });
+  assert.deepEqual(parseRange("bytes=50-500", 100), { start: 50, end: 99 }, "end is clamped");
+  assert.deepEqual(parseRange("bytes=100-", 100), { invalid: true });
+  assert.deepEqual(parseRange("bytes=9-3", 100), { invalid: true });
+  assert.deepEqual(parseRange("bytes=-0", 100), { invalid: true });
+  assert.equal(parseRange("items=0-1", 100), null);
+  assert.equal(parseRange("bytes=-", 100), null);
+  assert.equal(parseRange(undefined, 100), null);
+});
+
+test("validateSongPatch: accepts valid, rejects invalid, drops server-owned keys", () => {
+  const ok = validateSongPatch({ title: "  曲  ", durationSec: 12.345, rhythm: null, confirmedStemParts: ["vocal"], instrumentConfirmationStatus: "confirmed", assets: [{}], stems: [{}], audioMeta: {}, id: "x" });
+  assert.deepEqual(ok.updates, { title: "曲", durationSec: 12.345, rhythm: null, confirmedStemParts: ["vocal"], instrumentConfirmationStatus: "confirmed" });
+  for (const bad of [{ title: "" }, { title: 1 }, { durationSec: NaN }, { durationSec: -0.1 }, { rhythm: [] }, { confirmedStemParts: ["x"] }, { instrumentConfirmationStatus: "done" }, { lyricsText: "a".repeat(200_001) }]) {
+    assert.ok(validateSongPatch(bad).error, JSON.stringify(bad));
+  }
+  assert.deepEqual(validateSongPatch({}).updates, {});
+});
+
+test("store helpers: storageKey never exposed, bytes and lookup", () => {
+  const song = { id: "s", assets: [{ id: "a", bytes: 10, storageKey: "uploads/s/a" }], stems: [{ id: "b", bytes: 5, storageKey: "uploads/s/b", part: "bass" }] };
+  const view = publicSong(song);
+  assert.equal(JSON.stringify(view).includes("storageKey"), false);
+  assert.equal(view.analysisJobId, null);
+  assert.equal(songBytes(song), 15);
+  assert.equal(findAsset(song, "b").part, "bass");
+  assert.equal(findAsset(song, "zzz"), null);
+  assert.equal(publicSong({ id: "n" }).assets.length, 0);
+});
+
+test("safeFileName strips paths and leading dots", () => {
+  // Separators become "_", so the result can never escape the song's upload directory.
+  const flattened = safeFileName("../../evil name.wav");
+  assert.equal(flattened, "_.._evil_name.wav");
+  assert.ok(!/[\\/]/.test(flattened) && !flattened.startsWith("."));
+  assert.equal(safeFileName("..\\..\\x.wav").includes("\\"), false);
+  assert.equal(safeFileName(".hidden"), "hidden");
+  assert.equal(safeFileName(""), "upload.bin");
+  assert.equal(safeFileName("日本語.wav"), "_.wav");
+  assert.ok(safeFileName("a".repeat(500)).length <= 120);
+});
+
+
+===== server/test/worker.test.mjs =====
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const serverFile = fileURLToPath(new URL("../index.mjs", import.meta.url));
+const haveFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
+const opts = { skip: haveFfmpeg ? false : "ffmpeg/ffprobe not installed" };
+let child; let base; let dir; let tmp;
+
+const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const json = (res) => res.json();
+const post = (path, body, headers = {}) => fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+const patch = (path, body) => fetch(`${base}${path}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const upload = (songId, headers, body) => fetch(`${base}/api/songs/${songId}/assets`, { method: "POST", headers, body });
+async function newSong(title) { return (await json(await post("/api/songs", { title }))).song.id; }
+async function waitJob(jobId, until, timeoutMs = 8000) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const { job } = await json(await fetch(`${base}/api/jobs/${jobId}`));
+    if (until.includes(job.status)) return job;
+    if (Date.now() > end) throw new Error(`job stuck in ${job.status}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+function makeWav(file, sampleRate, seconds) {
+  const r = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", `sine=frequency=440:sample_rate=${sampleRate}:duration=${seconds}`, "-ac", "1", file]);
+  assert.equal(r.status, 0, String(r.stderr));
+}
+
+before(async () => {
+  if (!haveFfmpeg) return;
+  dir = await mkdtemp(join(tmpdir(), "pulseroom-worker-"));
+  tmp = await mkdtemp(join(tmpdir(), "pulseroom-wav-"));
+  const port = await freePort();
+  child = spawn(process.execPath, [serverFile], { env: { ...process.env, PULSEROOM_API_PORT: String(port), PULSEROOM_DATA_FILE: join(dir, "p.json"), PULSEROOM_ALLOWED_EMAILS: "", PULSEROOM_AUTH_SECRET: "" }, stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error("no start")), 5000); child.stdout.on("data", (d) => { if (String(d).includes("listening")) { clearTimeout(t); resolve(); } }); });
+  base = `http://127.0.0.1:${port}`;
+});
+after(async () => { child?.kill(); if (dir) await rm(dir, { recursive: true, force: true }); if (tmp) await rm(tmp, { recursive: true, force: true }); });
+
+test("metadata job: probes main + stem, keeps decimals, flags mismatches, does not fake rhythm analysis", opts, async () => {
+  const songId = await newSong("meta");
+  makeWav(join(tmp, "main.wav"), 44100, 2.5);
+  makeWav(join(tmp, "bass.wav"), 48000, 3);
+  await patch(`/api/songs/${songId}`, { confirmedStemParts: ["bass"], instrumentConfirmationStatus: "confirmed" });
+  assert.equal((await upload(songId, { "content-type": "audio/wav", "x-file-name": "main.wav" }, await readFile(join(tmp, "main.wav")))).status, 201);
+  assert.equal((await upload(songId, { "content-type": "audio/wav", "x-stem-part": "bass", "x-file-name": "bass.wav" }, await readFile(join(tmp, "bass.wav")))).status, 201);
+
+  const created = await post(`/api/songs/${songId}/analysis`, {});
+  assert.equal(created.status, 202);
+  const { job } = await json(created);
+  assert.equal(job.status, "queued");
+  const done = await waitJob(job.id, ["succeeded", "failed"]);
+  assert.equal(done.status, "succeeded", JSON.stringify(done));
+  assert.equal(done.progress, 100);
+  assert.equal(done.result.metadataOnly, true);
+  assert.ok(done.result.pending.includes("beat-grid"));
+
+  const { song } = await json(await fetch(`${base}/api/songs/${songId}`));
+  assert.equal(song.audioMeta.main.sampleRate, 44100);
+  assert.equal(song.audioMeta.main.channels, 1);
+  assert.equal(song.audioMeta.main.codec, "pcm_s16le");
+  assert.ok(Math.abs(song.audioMeta.main.durationSec - 2.5) < 0.01);
+  assert.ok(!Number.isInteger(song.audioMeta.main.durationSec) || song.audioMeta.main.durationSec === 2.5);
+  assert.equal(song.audioMeta.stems.bass.sampleRate, 48000);
+  assert.ok(Math.abs(song.audioMeta.stems.bass.durationDeltaSec - 0.5) < 0.01);
+  assert.equal(song.audioMeta.warnings.length, 2, "duration + sample-rate mismatch warnings");
+  assert.equal(song.rhythm, null, "must not claim a rhythm analysis that was never run");
+  assert.equal(song.assets[0].storageKey, undefined);
+});
+
+test("PATCH cannot forge audioMeta", opts, async () => {
+  const songId = await newSong("forge");
+  await patch(`/api/songs/${songId}`, { audioMeta: { main: { sampleRate: 1 } } });
+  const { song } = await json(await fetch(`${base}/api/songs/${songId}`));
+  assert.equal(song.audioMeta, undefined);
+});
+
+test("job without audio fails with a clear, non-retried error", opts, async () => {
+  const songId = await newSong("empty");
+  const { job } = await json(await post(`/api/songs/${songId}/analysis`, {}));
+  const done = await waitJob(job.id, ["failed", "succeeded"]);
+  assert.equal(done.status, "failed");
+  assert.equal(done.error, "no_audio_asset");
+  assert.equal(done.attempts, 1);
+});
+
+test("corrupt audio fails, can be retried via API, retry is rejected for non-failed jobs", opts, async () => {
+  const songId = await newSong("corrupt");
+  await upload(songId, { "content-type": "audio/wav", "x-file-name": "bad.wav" }, Buffer.from("this is not audio at all"));
+  const { job } = await json(await post(`/api/songs/${songId}/analysis`, {}));
+  const failed = await waitJob(job.id, ["failed", "succeeded"]);
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.error, "ffprobe_failed");
+  const retry = await post(`/api/jobs/${job.id}/retry`);
+  assert.equal(retry.status, 202);
+  const again = await waitJob(job.id, ["failed", "succeeded"]);
+  assert.equal(again.status, "failed");
+  assert.equal(again.attempts, 1, "retry resets the attempt counter");
+  // replace the broken file with a valid one → a new job now succeeds
+  makeWav(join(tmp, "ok.wav"), 44100, 1);
+  await upload(songId, { "content-type": "audio/wav", "x-file-name": "ok.wav" }, await readFile(join(tmp, "ok.wav")));
+  const ok = await waitJob((await json(await post(`/api/songs/${songId}/analysis`, {}))).job.id, ["succeeded", "failed"]);
+  assert.equal(ok.status, "succeeded");
+  assert.equal((await post(`/api/jobs/${ok.id}/retry`)).status, 409);
+  assert.equal((await post(`/api/jobs/nope/retry`)).status, 404);
+});
+
+test("a second request while a job is active reuses it", opts, async () => {
+  const songId = await newSong("dup");
+  makeWav(join(tmp, "dup.wav"), 44100, 1);
+  await upload(songId, { "content-type": "audio/wav", "x-file-name": "dup.wav" }, await readFile(join(tmp, "dup.wav")));
+  const [a, b] = await Promise.all([post(`/api/songs/${songId}/analysis`, {}), post(`/api/songs/${songId}/analysis`, {})]);
+  const [ja, jb] = [(await json(a)).job, (await json(b)).job];
+  assert.equal(ja.id, jb.id);
+  await waitJob(ja.id, ["succeeded", "failed"]);
+});
+
+
+===== server/worker.mjs =====
+
+// Background job worker. Heavy audio work never runs inside an HTTP request:
+// the API only creates a job, and this single-slot loop processes it.
+// Current scope: ffprobe metadata (duration / sample rate / channels / codec) for the
+// main audio and confirmed stems. Beat grid, tempo map, onset features and stem
+// separation are NOT implemented here and are reported as `pending`.
+import { execFile } from "node:child_process";
+
+export const PENDING_STAGES = ["tempo-map", "beat-grid", "onset-features", "stem-consensus", "window-validation"];
+
+function fatal(code, detail) { const error = new Error(code); error.fatal = true; error.detail = detail; return error; }
+
+function probe(ffprobePath, file) {
+  return new Promise((resolve, reject) => {
+    execFile(ffprobePath, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", file], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) {
+        if (error.code === "ENOENT") { reject(fatal("ffprobe_not_found", "ffprobe が見つかりません。PULSEROOM_FFPROBE_PATH を設定してください")); return; }
+        const retryable = Boolean(error.killed);
+        const failure = new Error(retryable ? "ffprobe_timeout" : "ffprobe_failed");
+        failure.fatal = !retryable;
+        failure.detail = String(stderr || error.message).slice(0, 300);
+        reject(failure);
+        return;
+      }
+      try { resolve(JSON.parse(stdout)); } catch { reject(fatal("ffprobe_bad_output")); }
+    });
+  });
+}
+
+function summarize(raw) {
+  const audio = (raw.streams ?? []).find((stream) => stream.codec_type === "audio");
+  if (!audio) throw fatal("no_audio_stream", "音声ストリームが見つかりません");
+  const duration = Number(raw.format?.duration ?? audio.duration);
+  return {
+    formatName: raw.format?.format_name ?? null,
+    codec: audio.codec_name ?? null,
+    sampleRate: Number(audio.sample_rate) || null,
+    channels: audio.channels ?? null,
+    channelLayout: audio.channel_layout ?? null,
+    bitRate: Number(raw.format?.bit_rate) || null,
+    durationSec: Number.isFinite(duration) ? duration : null,
+  };
+}
+
+export function createWorker({ getStore, persistStore, storage, ffprobePath = "ffprobe", maxAttempts = 3, intervalMs = 5000 }) {
+  let running = false;
+  const now = () => new Date().toISOString();
+
+  async function update(job, fields) { Object.assign(job, fields, { updatedAt: now() }); await persistStore(); }
+  const alive = (job, song) => getStore().jobs.includes(job) && getStore().songs.includes(song);
+
+  async function processJob(job) {
+    const song = getStore().songs.find((item) => item.id === job.songId);
+    if (!song) { await update(job, { status: "failed", error: "song_not_found", finishedAt: now() }); return; }
+    await update(job, { status: "running", stage: "metadata", progress: 5, attempts: job.attempts + 1, startedAt: now(), error: null });
+    try {
+      const main = [...(song.assets ?? [])].reverse().find((asset) => asset.kind === "audio" && asset.storageKey);
+      if (!main) throw fatal("no_audio_asset", "解析できる音源がアップロードされていません");
+      const targets = [{ label: "main", asset: main }, ...(song.stems ?? []).filter((stem) => stem.storageKey).map((stem) => ({ label: stem.part, asset: stem }))];
+      const results = {};
+      for (const [index, target] of targets.entries()) {
+        results[target.label] = { assetId: target.asset.id, ...summarize(await probe(ffprobePath, storage.absolutePath(target.asset.storageKey))) };
+        if (!alive(job, song)) return;
+        await update(job, { progress: Math.round(5 + (90 * (index + 1)) / targets.length) });
+      }
+      const warnings = [];
+      const mainDuration = results.main.durationSec;
+      const stems = {};
+      for (const [label, meta] of Object.entries(results)) {
+        if (label === "main") continue;
+        const durationDeltaSec = meta.durationSec !== null && mainDuration !== null ? meta.durationSec - mainDuration : null;
+        stems[label] = { ...meta, durationDeltaSec };
+        if (durationDeltaSec !== null && Math.abs(durationDeltaSec) > 0.05) warnings.push(`ステム「${label}」の長さが全体ミックスと${durationDeltaSec.toFixed(3)}秒ずれています`);
+        if (meta.sampleRate !== results.main.sampleRate) warnings.push(`ステム「${label}」のサンプルレート(${meta.sampleRate})が全体ミックス(${results.main.sampleRate})と異なります`);
+      }
+      if (!alive(job, song)) return;
+      song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, warnings };
+      song.updatedAt = now();
+      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, pending: PENDING_STAGES, warnings } });
+    } catch (error) {
+      if (!getStore().jobs.includes(job)) return;
+      const code = error instanceof Error ? error.message : "unknown_error";
+      const retryable = !(error && error.fatal) && job.attempts < maxAttempts;
+      await update(job, { status: retryable ? "queued" : "failed", error: retryable ? null : code, errorDetail: retryable ? null : (error?.detail ?? null), finishedAt: retryable ? null : now() });
+    }
+  }
+
+  async function runNext() {
+    if (running) return;
+    running = true;
+    try {
+      for (;;) {
+        const job = getStore().jobs.find((item) => item.status === "queued");
+        if (!job) break;
+        await processJob(job);
+      }
+    } finally { running = false; }
+  }
+
+  const trigger = () => runNext().catch((error) => console.error("[worker]", error));
+  setInterval(trigger, intervalMs).unref();
+  return {
+    kick() { setImmediate(trigger); },
+    // A crash mid-job leaves "running" rows behind; put them back in the queue.
+    async recover() {
+      let changed = false;
+      for (const job of getStore().jobs) if (job.status === "running") { job.status = "queued"; job.updatedAt = now(); changed = true; }
+      if (changed) await persistStore();
+    },
+  };
+}
 
 
 ===== src/App.tsx =====
