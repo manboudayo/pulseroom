@@ -32,6 +32,8 @@ export function loadConfig(env = process.env) {
     maxJsonBytes: 5 * 1024 * 1024,
     signedUrlTtlSec: intEnv(env, "PULSEROOM_SIGNED_URL_TTL_SEC", 3600),
     jobMaxAttempts: intEnv(env, "PULSEROOM_JOB_MAX_ATTEMPTS", 3),
+    youtubeDownloadTimeoutMs: intEnv(env, "PULSEROOM_YOUTUBE_TIMEOUT_MS", 10 * 60 * 1000),
+    ytDlpPath: env.PULSEROOM_YTDLP_PATH ?? "yt-dlp",
     ffprobePath: env.PULSEROOM_FFPROBE_PATH ?? "ffprobe",
     ffmpegPath: env.PULSEROOM_FFMPEG_PATH ?? "ffmpeg",
     loginMaxFailures: 5,

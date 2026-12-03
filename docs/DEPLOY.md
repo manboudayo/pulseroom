@@ -41,3 +41,4 @@ WebDevのsecret管理へ登録し、サイトvisibilityはownerまたはteam_onl
 
 - ログインは開発用コード方式のままです。仲間内で使う範囲を超える前にメール/OAuthへ置き換えてください。
 - DockerコンテナのJSON/local diskは永続保証されません。Managed Database/private object storage移行前に、再起動をまたぐ本番データ保存を完了扱いにしないでください。
+- YouTube取込は認証済みAPIからyt-dlpで単一動画URLだけを取得し、既存のprivate storage・音声解析jobへ接続します。Dockerfileにはffmpegとyt-dlpを含めていますが、公開環境での実取得確認、YouTube側仕様変更への追従、永続storage移行は未完了です。
