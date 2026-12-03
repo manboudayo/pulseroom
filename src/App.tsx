@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AssetKind, LyricLine, Section, SongProject } from "./domain/music";
+import type { AssetKind, LyricLine, Section, SongProject, TrackAsset } from "./domain/music";
 import { restoreProject, toPersistableProject } from "./domain/project-storage";
 import { createDemoAnalysis, formatBpm, formatBytes, formatTime } from "./lib/rhythm";
 
@@ -33,6 +33,7 @@ const selectableStemParts = [
   ["other", "その他"],
 ] as const;
 type SelectableStemPart = typeof selectableStemParts[number][0];
+type PendingUpload = { localId: string; file: File; kind: AssetKind; part?: SelectableStemPart };
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8787";
 const AUTH_TOKEN_KEY = "pulseroom:auth-token";
 
@@ -131,6 +132,10 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const apiSongIdRef = useRef<string | null>(null);
   const apiCreateInFlightRef = useRef<Promise<string | null> | null>(null);
+  const [apiSongReady, setApiSongReady] = useState(false);
+  const pendingUploadsRef = useRef<PendingUpload[]>([]);
+  const [pendingUploadVersion, setPendingUploadVersion] = useState(0);
+  const uploadInFlightRef = useRef(false);
   const [view, setView] = useState<"dashboard" | "analysis" | "practice" | "lyrics">("dashboard");
   const [clickEnabled, setClickEnabled] = useState(true);
   const [clickVolume, setClickVolume] = useState(0.28);
@@ -211,12 +216,18 @@ export default function App() {
               .finally(() => { apiCreateInFlightRef.current = null; });
           }
           const createdId = await apiCreateInFlightRef.current;
-          if (createdId && !cancelled) apiSongIdRef.current = createdId;
+          if (createdId && !cancelled) {
+            apiSongIdRef.current = createdId;
+            setApiSongReady(true);
+          }
         } else {
           const patchResponse = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}`, { method: "PATCH", headers: apiHeaders(authToken, true), body: JSON.stringify(payload), signal: controller.signal });
           if (!patchResponse.ok) throw new Error("API sync failed");
         }
-        if (!cancelled) setApiStatus("connected");
+        if (!cancelled) {
+          setApiSongReady(Boolean(apiSongIdRef.current));
+          setApiStatus("connected");
+        }
       } catch (error) {
         if (controller.signal.aborted) return;
         if (!cancelled) setApiStatus((current) => current === "auth-required" ? current : "offline");
@@ -255,6 +266,49 @@ export default function App() {
     void poll();
     return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
   }, [authToken, project.analysisJobId]);
+
+  useEffect(() => {
+    if (!authToken || !apiSongReady || !apiSongIdRef.current || uploadInFlightRef.current || pendingUploadsRef.current.length === 0) return;
+    const controller = new AbortController();
+    const queued = pendingUploadsRef.current.splice(0);
+    uploadInFlightRef.current = true;
+    const upload = async () => {
+      const failed: PendingUpload[] = [];
+      for (const item of queued) {
+        try {
+          const headers = { ...apiHeaders(authToken), "content-type": item.file.type || "application/octet-stream", "x-asset-kind": item.kind, "x-file-name": item.file.name, ...(item.part ? { "x-stem-part": item.part } : {}) };
+          const response = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}/assets`, { method: "POST", headers, body: item.file, signal: controller.signal });
+          if (!response.ok) throw new Error("asset upload failed");
+          const body = await response.json() as { asset?: TrackAsset & { part?: SelectableStemPart } };
+          const uploadedAsset = body.asset;
+          if (!uploadedAsset?.id) throw new Error("asset response invalid");
+          let playbackUrl: string | undefined;
+          const urlResponse = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}/assets/${uploadedAsset.id}/url`, { headers: apiHeaders(authToken), signal: controller.signal });
+          if (urlResponse.ok) {
+            const urlBody = await urlResponse.json() as { url?: string };
+            playbackUrl = urlBody.url;
+          }
+          const part = item.part;
+          if (part && playbackUrl) setStemUrls((current) => ({ ...current, [part]: playbackUrl }));
+          setProject((current) => {
+            if (part) {
+              const local = current.stems.find((asset) => asset.id === item.localId);
+              return { ...current, stems: current.stems.map((asset) => asset.id === item.localId ? { ...uploadedAsset, localUrl: playbackUrl ?? local?.localUrl, part, kind: "audio" as const } : asset), updatedAt: new Date().toISOString() };
+            }
+            const local = current.assets.find((asset) => asset.id === item.localId);
+            return { ...current, assets: current.assets.map((asset) => asset.id === item.localId ? { ...uploadedAsset, localUrl: playbackUrl ?? local?.localUrl } : asset), sourceAssetId: current.sourceAssetId === item.localId ? uploadedAsset.id : current.sourceAssetId, updatedAt: new Date().toISOString() };
+          });
+        } catch {
+          if (!controller.signal.aborted) failed.push(item);
+        }
+      }
+      if (failed.length > 0 && !controller.signal.aborted) setApiStatus("offline");
+      if (failed.length > 0) pendingUploadsRef.current.unshift(...failed);
+      uploadInFlightRef.current = false;
+    };
+    void upload();
+    return () => { controller.abort(); uploadInFlightRef.current = false; };
+  }, [apiSongReady, authToken, pendingUploadVersion]);
 
   const login = async () => {
     setAuthBusy(true);
@@ -456,12 +510,18 @@ export default function App() {
     setCountInActive(false);
   };
 
+  const queueUpload = (item: PendingUpload) => {
+    if (!pendingUploadsRef.current.some((queued) => queued.localId === item.localId)) pendingUploadsRef.current.push(item);
+    setPendingUploadVersion((value) => value + 1);
+  };
+
   const importAudio = (file: File) => {
     if (audioUrl) URL.revokeObjectURL(audioUrl);
     const localUrl = URL.createObjectURL(file);
     setAudioUrl(localUrl);
     const asset = { id: `asset-${Date.now()}`, name: file.name, kind: "audio" as AssetKind, mimeType: file.type || "audio/*", bytes: file.size, localUrl };
     updateProject({ assets: [...project.assets, asset], sourceAssetId: asset.id });
+    queueUpload({ localId: asset.id, file, kind: "audio" });
   };
 
   const importStem = (part: SelectableStemPart, file: File) => {
@@ -469,6 +529,7 @@ export default function App() {
     const stem = { id: `stem-${Date.now()}-${part}`, name: file.name, kind: "audio" as const, mimeType: file.type || "audio/*", bytes: file.size, localUrl, part };
     setStemUrls((current) => ({ ...current, [part]: localUrl }));
     updateProject({ stems: [...project.stems.filter((item) => item.part !== part), stem] });
+    queueUpload({ localId: stem.id, file, kind: "audio", part });
   };
 
   const importAttachment = async (file: File) => {
@@ -481,6 +542,7 @@ export default function App() {
     } else {
       updateProject({ assets: [...project.assets, asset] });
     }
+    queueUpload({ localId: asset.id, file, kind });
   };
 
   const seekPlayback = (time: number) => {
