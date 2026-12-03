@@ -7,6 +7,7 @@ import { publicAsset, publicSong } from "../store.mjs";
 import { analysisInputAssetIds, analysisRevision, bumpAnalysisRevision, selectAnalysisTargets, supersedeAnalysisJobs } from "../analysis-inputs.mjs";
 import { downloadYouTubeAudio, validateYouTubeUrl } from "../youtube.mjs";
 import { withSongLock } from "../song-lock.mjs";
+import { alignLyricsToTranscript, transcribeAudioFile } from "../lyrics-align.mjs";
 
 function validManualRhythmOverrides(value) {
   if (value === null) return true;
@@ -162,6 +163,90 @@ export function createSongRoutes({ config, store, storage, worker, handleAssetRo
       await store.persist();
       worker.kick();
       sendJson(response, 202, { job });
+      return true;
+    }
+    if (request.method === "POST" && parts[3] === "lyrics" && parts[4] === "align" && parts.length === 5) {
+      let body = {};
+      try { body = await readJson(request, config.maxJsonBytes); } catch { badRequest(response, "JSON body is invalid"); return true; }
+      const inputLines = Array.isArray(body.lyricLines) && body.lyricLines.length > 0
+        ? body.lyricLines
+        : (Array.isArray(song.lyricLines) && song.lyricLines.length > 0
+          ? song.lyricLines
+          : String(body.lyricsText ?? song.lyricsText ?? "")
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((text, index) => ({ id: `line-${index + 1}`, text, startSec: null, endSec: null })));
+      if (inputLines.length === 0) {
+        sendJson(response, 409, { error: "no_lyrics", message: "タイミング推定の前に歌詞を入力してセクション候補を作成してください" });
+        return true;
+      }
+      const vocalStem = (song.stems ?? []).find((item) => item.part === "vocal");
+      const mainAudio = (song.assets ?? []).find((item) => item.kind === "audio");
+      const targetAsset = vocalStem ?? mainAudio;
+      if (!targetAsset?.storageKey) {
+        sendJson(response, 409, { error: "no_audio_asset", message: "タイミング推定の前に音源ファイルまたはボーカルstemを取り込んでください" });
+        return true;
+      }
+      if (!config.manusApiUrl || !config.manusApiKey) {
+        sendJson(response, 503, { error: "speech_api_not_configured", message: "音声文字起こしAPIが未設定のため自動タイミング推定は利用できません（手動打刻をご利用ください）" });
+        return true;
+      }
+      await withSongLock(song.id, async () => {
+        let materialized;
+        try {
+          materialized = await storage.materialize(targetAsset.storageKey);
+          const language = typeof body.language === "string" && body.language.trim() ? body.language.trim().slice(0, 16) : undefined;
+          const transcription = await transcribeAudioFile({
+            filePath: materialized.path,
+            fileName: targetAsset.name,
+            mimeType: targetAsset.mimeType,
+            language,
+            apiUrl: config.manusApiUrl,
+            apiKey: config.manusApiKey,
+          });
+          const durationSec = song.audioMeta?.main?.durationSec ?? song.durationSec ?? 0;
+          const aligned = alignLyricsToTranscript(inputLines, transcription, { durationSec });
+          const sampleRate = song.audioMeta?.main?.sampleRate ?? song.rhythm?.sampleRate ?? 44100;
+          const mergedLines = inputLines.map((orig, index) => {
+            const cand = aligned.lines[index];
+            if (!cand) return orig;
+            return {
+              ...orig,
+              text: orig.text, // Canonical user text is strictly immutable
+              startSec: cand.startSec,
+              endSec: cand.endSec,
+              startSample: cand.startSec !== null ? Math.round(cand.startSec * sampleRate) : null,
+              endSample: cand.endSec !== null ? Math.round(cand.endSec * sampleRate) : null,
+              confidence: cand.confidence,
+              alignmentSource: cand.alignmentSource,
+            };
+          });
+          if (body.apply !== false) {
+            song.lyricLines = mergedLines;
+            song.updatedAt = new Date().toISOString();
+            await store.persist();
+          }
+          sendJson(response, 200, {
+            sourceAssetId: targetAsset.id,
+            sourceKind: vocalStem ? "vocal_stem" : "main_audio",
+            matchedCount: aligned.matchedCount,
+            interpolatedCount: aligned.interpolatedCount,
+            transcriptChars: aligned.transcriptChars,
+            lyricLines: mergedLines,
+            song: publicSong(song),
+          });
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "alignment_failed";
+          const status = code === "speech_api_not_configured" ? 503 : code === "audio_too_large_for_transcription" ? 413 : 502;
+          const message = code === "audio_too_large_for_transcription"
+            ? "音源ファイルが文字起こし上限（95MB）を超えています"
+            : "音声からの歌詞タイミング推定に失敗しました";
+          sendJson(response, status, { error: code.split(":")[0], message });
+        } finally {
+          await materialized?.cleanup?.();
+        }
+      });
       return true;
     }
     return false;

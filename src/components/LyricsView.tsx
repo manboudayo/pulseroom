@@ -16,6 +16,11 @@ interface LyricsViewProps {
   onUpdateLyricsText: (text: string) => void;
   onImportLyrics: () => void;
   onUpdateLyricTime: (id: string, value: string, field: "startSec" | "endSec") => void;
+  alignBusy: boolean;
+  alignMessage: string;
+  alignError: string;
+  canAlignLyrics: boolean;
+  onAlignLyrics: () => void;
   onAddCodeEvent: () => void;
   onDeleteCodeEvent: (id: string) => void;
   onSeekTo: (timeSec: number) => void;
@@ -34,6 +39,11 @@ export function LyricsView({
   onUpdateLyricsText,
   onImportLyrics,
   onUpdateLyricTime,
+  alignBusy,
+  alignMessage,
+  alignError,
+  canAlignLyrics,
+  onAlignLyrics,
   onAddCodeEvent,
   onDeleteCodeEvent,
   onSeekTo,
@@ -141,7 +151,18 @@ export function LyricsView({
             />
             <div className="button-row">
               <button className="primary" onClick={onImportLyrics}>セクション候補を作成</button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={alignBusy || !canAlignLyrics}
+                onClick={onAlignLyrics}
+                title="音声を文字起こししてユーザー正本歌詞の各行タイミング候補を自動推定します（歌詞文字列は変更しません）"
+              >
+                {alignBusy ? "タイミング推定中…" : "音声からタイミング自動推定"}
+              </button>
             </div>
+            {alignMessage && <p className="hint">{alignMessage}</p>}
+            {alignError && <p className="error-text">{alignError}</p>}
             <p className="hint">歌詞はユーザー提供データを正本にし、音源解析はタイミング候補の補助に使います。</p>
           </section>
 
@@ -192,7 +213,20 @@ export function LyricsView({
                     key={line.id}
                   >
                     <span>{String(index + 1).padStart(2, "0")}</span>
-                    <strong>{line.text}</strong>
+                    <div>
+                      <strong>{line.text}</strong>
+                      {line.alignmentSource && (
+                        <small className="muted" style={{ display: "block", fontSize: "0.72rem" }}>
+                          {line.alignmentSource === "aligned"
+                            ? `自動一致 ${Math.round((line.confidence ?? 0) * 100)}%`
+                            : line.alignmentSource === "interpolated"
+                              ? "前後補間"
+                              : line.alignmentSource === "manual"
+                                ? "手動調整"
+                                : "未一致"}
+                        </small>
+                      )}
+                    </div>
                     <div className="lyric-time-cell">
                       <input
                         aria-label={`${index + 1}行目開始秒`}

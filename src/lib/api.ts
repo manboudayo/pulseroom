@@ -95,3 +95,44 @@ export async function retryJobOnServer(
   if (!response.ok) return { ok: false, error: describeHttpError(response.status, body) };
   return { ok: true, jobId: body.job?.id ?? jobId };
 }
+
+export interface AlignLyricsResult {
+  ok: boolean;
+  lyricLines?: LyricLine[];
+  matchedCount?: number;
+  interpolatedCount?: number;
+  sourceKind?: "vocal_stem" | "main_audio";
+  error?: string;
+}
+
+export async function alignLyricsOnServer(
+  songId: string,
+  lyricLines: LyricLine[],
+  lyricsText: string,
+  token: string | null,
+): Promise<AlignLyricsResult> {
+  const response = await fetch(`${API_BASE_URL}/api/songs/${songId}/lyrics/align`, {
+    method: "POST",
+    headers: apiHeaders(token, true),
+    body: JSON.stringify({ lyricLines, lyricsText, apply: true }),
+  });
+  const body = (await response.json().catch(() => ({}))) as {
+    lyricLines?: LyricLine[];
+    matchedCount?: number;
+    interpolatedCount?: number;
+    sourceKind?: "vocal_stem" | "main_audio";
+    error?: string;
+    message?: string;
+  };
+  if (!response.ok || !Array.isArray(body.lyricLines)) {
+    return { ok: false, error: describeHttpError(response.status, body) };
+  }
+  return {
+    ok: true,
+    lyricLines: body.lyricLines,
+    matchedCount: body.matchedCount,
+    interpolatedCount: body.interpolatedCount,
+    sourceKind: body.sourceKind,
+  };
+}
+import type { LyricLine } from "../domain/music";

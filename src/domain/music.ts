@@ -120,6 +120,7 @@ export interface LyricLine {
   startSample: number | null;
   endSample: number | null;
   confidence: number | null;
+  alignmentSource?: "aligned" | "interpolated" | "unmatched" | "manual";
 }
 
 export interface Section {

@@ -14,6 +14,7 @@ import type {
 import { restoreProject, toPersistableProject } from "./domain/project-storage";
 import {
   API_BASE_URL,
+  alignLyricsOnServer,
   apiHeaders,
   deleteAssetOnServer,
   describeHttpError,
@@ -64,6 +65,9 @@ export default function App() {
   const [apiNotice, setApiNotice] = useState("");
   const [retryBusy, setRetryBusy] = useState(false);
   const [retryError, setRetryError] = useState("");
+  const [alignBusy, setAlignBusy] = useState(false);
+  const [alignMessage, setAlignMessage] = useState("");
+  const [alignError, setAlignError] = useState("");
 
   const clientProjectIdRef = useRef(stableClientProjectId());
   const apiSongIdRef = useRef<string | null>(localStorage.getItem(API_SONG_ID_KEY));
@@ -984,9 +988,54 @@ export default function App() {
     const parsed = value === "" ? null : Number(value);
     updateProject({
       lyricLines: project.lyricLines.map((line) =>
-        line.id === id ? { ...line, [field]: Number.isFinite(parsed) ? parsed : null } : line,
+        line.id === id ? { ...line, [field]: Number.isFinite(parsed) ? parsed : null, alignmentSource: "manual" } : line,
       ),
     });
+  };
+
+  const handleAlignLyrics = async () => {
+    if (!apiSongIdRef.current) {
+      setAlignError("API接続後に実行できます。ログイン状態と音源アップロードを確認してください。");
+      return;
+    }
+    let lines = project.lyricLines;
+    let sections = project.sections;
+    if (lines.length === 0 && project.lyricsText.trim()) {
+      const parsed = parseLyrics(project.lyricsText, project.durationSec);
+      lines = parsed.lines;
+      sections = parsed.sections;
+    }
+    if (lines.length === 0) {
+      setAlignError("先に歌詞を入力して「セクション候補を作成」を押してください。");
+      return;
+    }
+    setAlignBusy(true);
+    setAlignError("");
+    setAlignMessage("");
+    try {
+      const result = await alignLyricsOnServer(apiSongIdRef.current, lines, project.lyricsText, authToken);
+      if (!result.ok || !result.lyricLines) {
+        setAlignError(result.error ?? "歌詞タイミング推定に失敗しました。");
+        return;
+      }
+      const alignedById = new Map(result.lyricLines.map((line) => [line.id, line]));
+      const updatedSections = sections.map((section) => {
+        const secLines = section.lyricLineIds
+          .map((id) => alignedById.get(id))
+          .filter((item): item is NonNullable<typeof item> => Boolean(item && item.startSec !== null));
+        if (secLines.length === 0) return section;
+        const firstStart = secLines[0].startSec ?? section.startSec;
+        const lastEnd = secLines[secLines.length - 1].endSec ?? secLines[secLines.length - 1].startSec ?? section.endSec;
+        return { ...section, startSec: firstStart, endSec: Math.max(firstStart + 0.2, lastEnd) };
+      });
+      updateProject({ lyricLines: result.lyricLines, sections: updatedSections });
+      const sourceLabel = result.sourceKind === "vocal_stem" ? "ボーカルstem" : "メイン音源";
+      setAlignMessage(
+        `${sourceLabel}からタイミング候補を生成しました（一致 ${result.matchedCount ?? 0}行 / 補間 ${result.interpolatedCount ?? 0}行）。歌詞文字列は正本そのまま保持されています。`,
+      );
+    } finally {
+      setAlignBusy(false);
+    }
   };
 
   const addCodeEvent = () => {
@@ -1315,6 +1364,11 @@ export default function App() {
             onUpdateLyricsText={(text) => updateProject({ lyricsText: text })}
             onImportLyrics={importLyrics}
             onUpdateLyricTime={updateLyricTime}
+            alignBusy={alignBusy}
+            alignMessage={alignMessage}
+            alignError={alignError}
+            canAlignLyrics={apiSongReady && (project.assets.some((a) => a.kind === "audio") || project.stems.length > 0)}
+            onAlignLyrics={() => void handleAlignLyrics()}
             onAddCodeEvent={addCodeEvent}
             onDeleteCodeEvent={deleteCodeEvent}
             onSeekTo={(sec) => {
