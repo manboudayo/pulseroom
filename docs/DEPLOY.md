@@ -1,0 +1,41 @@
+# PulseRoom 公開手順（WebDev hybrid）
+
+WebDevではFrontendの静的出力とNode APIを同一Originのhybrid構成にできます。`/api/*` はNodeコンテナ、その他の画面と静的ファイルはViteの`dist/`へ送ります。
+
+ただし、現在のAPIはJSON-file persistenceとローカルディスクstorageを使うため、コンテナの再起動・置換後もデータが残る本番永続化には未移行です。Database/object storageへの移行が完了するまでは、owner限定の検証公開に留め、一般公開へ変更しません。
+
+| 役割 | 置き場所 | 費用の目安 |
+|---|---|---|
+| Frontend (Vite/React) | WebDev static build (`dist/`) | WebDev |
+| API/worker (`server/index.mjs`) | WebDev container (`Dockerfile`) + FFmpeg | WebDev |
+| 曲/job/fileの永続化 | Managed Database + private object storageへ移行予定 | 未完了 |
+
+## WebDev設定
+
+Static build: `corepack pnpm install --frozen-lockfile && corepack pnpm run build`、output: `dist`。
+Container health path: `/api/health`。Published routesは`/api/*`をserver、`/*`をstatic SPA fallbackにします。
+
+`VITE_API_BASE_URL`を空にすると同一Origin `/api`を使います。ローカルViteでは`/api`を`http://127.0.0.1:8787`へproxyします。
+
+## 本番secretとアクセス制限
+
+```bash
+# 環境変数（値は自分で決める。リポジトリに書かない）
+export PULSEROOM_ENV=production
+export PULSEROOM_ALLOWED_EMAILS="you@example.com"
+export PULSEROOM_AUTH_SECRET="$(openssl rand -hex 32)"
+export PULSEROOM_DEV_LOGIN_CODE="12文字以上のコード"
+export PULSEROOM_ALLOWED_ORIGINS="https://<WebDev公開Origin>"
+export PULSEROOM_TRUST_PROXY=1
+```
+
+WebDevのsecret管理へ登録し、サイトvisibilityはownerまたはteam_onlyを維持します。`PULSEROOM_ALLOWED_ORIGINS`は同一Origin構成では公開サイトOriginだけを指定します。
+
+`PULSEROOM_PUBLIC_API_URL`を設定する場合は、サイトの同一Originを指定します。
+
+`GET /api/health`は認証不要のhealth check、曲・資料・解析job APIはBearerセッション必須です。signed playbackは期限付きHMAC URLで、storage移行後も同じ認可境界を維持します。
+
+## 注意
+
+- ログインは開発用コード方式のままです。仲間内で使う範囲を超える前にメール/OAuthへ置き換えてください。
+- DockerコンテナのJSON/local diskは永続保証されません。Managed Database/private object storage移行前に、再起動をまたぐ本番データ保存を完了扱いにしないでください。
