@@ -218,6 +218,36 @@ export default function App() {
     return () => { cancelled = true; };
   }, [project, authToken]);
 
+  useEffect(() => {
+    if (!authToken || !apiSongIdRef.current || !project.analysisJobId) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/jobs/${project.analysisJobId}`, { headers: apiHeaders(authToken), signal: controller.signal });
+        if (!response.ok) throw new Error("analysis job unavailable");
+        const body = await response.json() as { job?: { status?: string; progress?: number; error?: string | null } };
+        const status = body.job?.status;
+        const rhythmStatus = status === "queued" ? "queued" : status === "running" ? "analyzing" : status === "succeeded" ? "needs_review" : status === "failed" || status === "superseded" ? "failed" : null;
+        setProject((current) => ({ ...current, rhythm: rhythmStatus ? { ...current.rhythm, status: rhythmStatus, note: status === "failed" ? `解析に失敗しました: ${body.job?.error ?? "unknown_error"}` : `API解析ジョブ ${body.job?.progress ?? 0}%` } : current.rhythm, updatedAt: new Date().toISOString() }));
+        if (status === "succeeded") {
+          const songResponse = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}`, { headers: apiHeaders(authToken), signal: controller.signal });
+          if (songResponse.ok) {
+            const songBody = await songResponse.json() as { song?: { rhythm?: SongProject["rhythm"] | null; durationSec?: number } };
+            if (songBody.song?.rhythm) setProject((current) => ({ ...current, durationSec: songBody.song?.durationSec ?? current.durationSec, rhythm: songBody.song?.rhythm ?? current.rhythm, updatedAt: new Date().toISOString() }));
+          }
+          return;
+        }
+        if (status === "failed" || status === "superseded") return;
+        timer = window.setTimeout(() => void poll(), 1000);
+      } catch (error) {
+        if (!controller.signal.aborted) timer = window.setTimeout(() => void poll(), 2000);
+      }
+    };
+    void poll();
+    return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
+  }, [authToken, project.analysisJobId]);
+
   const login = async () => {
     setAuthBusy(true);
     setAuthError("");
