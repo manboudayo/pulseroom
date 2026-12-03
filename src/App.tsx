@@ -130,6 +130,7 @@ export default function App() {
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const apiSongIdRef = useRef<string | null>(null);
+  const apiCreateInFlightRef = useRef<Promise<string | null> | null>(null);
   const [view, setView] = useState<"dashboard" | "analysis" | "practice" | "lyrics">("dashboard");
   const [clickEnabled, setClickEnabled] = useState(true);
   const [clickVolume, setClickVolume] = useState(0.28);
@@ -176,9 +177,10 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     const syncToApi = async () => {
       try {
-        const healthResponse = await fetch(`${API_BASE_URL}/api/health`);
+        const healthResponse = await fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal });
         if (!healthResponse.ok) throw new Error("API unavailable");
         const health = await healthResponse.json() as { auth?: string };
         if (health.auth === "allowlist" && !authToken) {
@@ -197,25 +199,31 @@ export default function App() {
           rhythm: project.rhythm,
           confirmedStemParts: project.confirmedStemParts ?? [],
           instrumentConfirmationStatus: project.instrumentConfirmationStatus ?? "pending",
-          assets: project.assets.map(({ localUrl: _localUrl, ...asset }) => asset),
-          stems: project.stems.map(({ localUrl: _localUrl, ...stem }) => stem),
         };
         if (!apiSongIdRef.current) {
-          const createdResponse = await fetch(`${API_BASE_URL}/api/songs`, { method: "POST", headers: apiHeaders(authToken, true), body: JSON.stringify(payload) });
-          if (!createdResponse.ok) throw new Error("API create failed");
-          const created = await createdResponse.json() as { song?: { id?: string } };
-          apiSongIdRef.current = created.song?.id ?? null;
+          if (!apiCreateInFlightRef.current) {
+            apiCreateInFlightRef.current = fetch(`${API_BASE_URL}/api/songs`, { method: "POST", headers: apiHeaders(authToken, true), body: JSON.stringify(payload) })
+              .then(async (createdResponse) => {
+                if (!createdResponse.ok) throw new Error("API create failed");
+                const created = await createdResponse.json() as { song?: { id?: string } };
+                return created.song?.id ?? null;
+              })
+              .finally(() => { apiCreateInFlightRef.current = null; });
+          }
+          const createdId = await apiCreateInFlightRef.current;
+          if (createdId && !cancelled) apiSongIdRef.current = createdId;
         } else {
-          const patchResponse = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}`, { method: "PATCH", headers: apiHeaders(authToken, true), body: JSON.stringify(payload) });
+          const patchResponse = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}`, { method: "PATCH", headers: apiHeaders(authToken, true), body: JSON.stringify(payload), signal: controller.signal });
           if (!patchResponse.ok) throw new Error("API sync failed");
         }
         if (!cancelled) setApiStatus("connected");
-      } catch {
+      } catch (error) {
+        if (controller.signal.aborted) return;
         if (!cancelled) setApiStatus((current) => current === "auth-required" ? current : "offline");
       }
     };
     void syncToApi();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [project, authToken]);
 
   useEffect(() => {
