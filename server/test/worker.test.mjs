@@ -89,13 +89,12 @@ test("PATCH cannot forge audioMeta", opts, async () => {
   assert.equal(song.audioMeta, undefined);
 });
 
-test("job without audio fails with a clear, non-retried error", opts, async () => {
+test("analysis request without audio is rejected immediately with 409", opts, async () => {
   const songId = await newSong("empty");
-  const { job } = await json(await post(`/api/songs/${songId}/analysis`, {}));
-  const done = await waitJob(job.id, ["failed", "succeeded"]);
-  assert.equal(done.status, "failed");
-  assert.equal(done.error, "no_audio_asset");
-  assert.equal(done.attempts, 1);
+  const response = await post(`/api/songs/${songId}/analysis`, {});
+  assert.equal(response.status, 409);
+  const body = await json(response);
+  assert.equal(body.error, "no_audio_asset");
 });
 
 test("corrupt audio fails, can be retried via API, retry is rejected for non-failed jobs", opts, async () => {

@@ -1,7 +1,9 @@
 import type {
   BeatMarker,
   FeatureEvent,
+  ManualRhythmOverrides,
   RhythmAnalysis,
+  TempoCandidate,
   TempoPoint,
   VerificationWindow,
 } from "../domain/music";
@@ -26,6 +28,10 @@ function percentile(values: number[], p: number): number | null {
   const sorted = [...values].sort((a, b) => a - b);
   const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
   return sorted[index] ?? null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 /**
@@ -54,12 +60,21 @@ export function consensusEvents(events: FeatureEvent[]): FeatureEvent[] {
   });
 }
 
-export function buildBeatGrid(durationSec: number, bpm: number, sampleRate: number, meter = 4): BeatMarker[] {
+export function buildBeatGrid(
+  durationSec: number,
+  bpm: number,
+  sampleRate: number,
+  meter = 4,
+  offsetSec = 0,
+): BeatMarker[] {
   const safeBpm = Number.isFinite(bpm) && bpm > 0 ? bpm : 120;
   const beatSec = 60 / safeBpm;
+  const safeOffset = Number.isFinite(offsetSec) ? offsetSec : 0;
+  const startIdx = safeOffset < 0 ? Math.ceil(-safeOffset / beatSec) : 0;
   const result: BeatMarker[] = [];
-  for (let i = 0; i * beatSec <= durationSec + 1e-9; i += 1) {
-    const timeSec = i * beatSec;
+  for (let i = startIdx; safeOffset + i * beatSec <= durationSec + 1e-9; i += 1) {
+    const timeSec = safeOffset + i * beatSec;
+    if (timeSec < 0) continue;
     result.push({
       timeSec,
       sampleIndex: secondsToSamples(timeSec, sampleRate),
@@ -102,11 +117,126 @@ export function verifyTenSecondWindows(
   return windows;
 }
 
+/**
+ * Safely adapt server worker rhythm payloads (schema v1/v2) OR already-normalized
+ * client RhythmAnalysis objects into a guaranteed valid RhythmAnalysis so the UI never crashes.
+ */
+export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, durationOverride?: number): RhythmAnalysis {
+  if (!isRecord(raw)) return fallback;
+
+  // Already in client RhythmAnalysis shape
+  if (typeof raw.globalBpm === "number" && Array.isArray(raw.beatGrid)) {
+    return {
+      ...fallback,
+      ...(raw as unknown as RhythmAnalysis),
+      meter: isRecord(raw.meter)
+        ? {
+            numerator: typeof raw.meter.numerator === "number" ? raw.meter.numerator : fallback.meter.numerator,
+            denominator: typeof raw.meter.denominator === "number" ? raw.meter.denominator : fallback.meter.denominator,
+          }
+        : fallback.meter,
+      windows: Array.isArray(raw.windows) ? (raw.windows as VerificationWindow[]) : fallback.windows,
+    };
+  }
+
+  // Server worker payload shape (schemaVersion 1 or 2)
+  const tempoObj = isRecord(raw.tempo) ? raw.tempo : null;
+  const serverBpm = typeof tempoObj?.bpm === "number" && Number.isFinite(tempoObj.bpm) && tempoObj.bpm > 0
+    ? tempoObj.bpm
+    : fallback.globalBpm;
+  const sampleRate = typeof raw.sampleRate === "number" && raw.sampleRate > 0 ? raw.sampleRate : fallback.sampleRate;
+  const durationSec = typeof durationOverride === "number" && durationOverride > 0
+    ? durationOverride
+    : typeof raw.durationSec === "number" && raw.durationSec > 0
+      ? raw.durationSec
+      : fallback.durationSec;
+  const phaseOffsetSec = typeof raw.phaseOffsetSec === "number" && Number.isFinite(raw.phaseOffsetSec) ? raw.phaseOffsetSec : 0;
+  const meter = fallback.meter;
+  const beatGrid = buildBeatGrid(durationSec, serverBpm, sampleRate, meter.numerator, phaseOffsetSec);
+  const featureEvents = Array.isArray(raw.featureEvents) ? (raw.featureEvents as FeatureEvent[]) : [];
+  const tenSecondWindows = Array.isArray(raw.tenSecondWindows) && raw.tenSecondWindows.length > 0
+    ? (raw.tenSecondWindows as VerificationWindow[])
+    : verifyTenSecondWindows(durationSec, beatGrid, featureEvents);
+  const candidates = Array.isArray(tempoObj?.candidates) ? (tempoObj.candidates as TempoCandidate[]) : [];
+  const overallMedian = typeof raw.overallMedianDeviationMs === "number"
+    ? raw.overallMedianDeviationMs
+    : median(tenSecondWindows.flatMap((w) => (w.medianDeviationMs === null ? [] : [w.medianDeviationMs])));
+  const overallMax = typeof raw.overallMaxDeviationMs === "number"
+    ? raw.overallMaxDeviationMs
+    : tenSecondWindows.reduce<number | null>((max, w) => (w.maxDeviationMs === null ? max : Math.max(max ?? 0, w.maxDeviationMs)), null);
+  const driftMs = typeof raw.driftMs === "number" ? raw.driftMs : null;
+  const quality = isRecord(raw.quality) ? raw.quality : null;
+  const sourceLabels = Array.isArray(raw.sourceLabels) ? raw.sourceLabels.filter((s): s is string => typeof s === "string") : [];
+  const algo = typeof raw.algorithmVersion === "string" ? raw.algorithmVersion : "server-analysis";
+  const reason = typeof quality?.reason === "string" ? quality.reason : "";
+
+  return {
+    sampleRate,
+    durationSec,
+    timeResolutionSec: 1 / sampleRate,
+    globalBpm: serverBpm,
+    meter,
+    tempoMap: [{ timeSec: 0, sampleIndex: 0, bpm: serverBpm, confidence: candidates[0]?.score ?? 0.5, source: "consensus" }],
+    beatGrid,
+    featureEvents,
+    windows: tenSecondWindows,
+    overallMedianDeviationMs: overallMedian,
+    overallMaxDeviationMs: overallMax,
+    driftMs,
+    status: "needs_review",
+    note: quality?.overall === "insufficient_evidence"
+      ? `サーバー解析完了（証拠不足: ${reason || "オンセット不足"}）。手動BPM補正で確定できます。`
+      : `サーバー実音源解析（${algo} / ソース: ${sourceLabels.join(", ") || "main"}）。暫定候補のため10秒窓を確認し必要なら手動補正してください。`,
+    phaseOffsetSec,
+    candidates,
+    sourceLabels,
+    algorithmVersion: algo,
+  };
+}
+
+/**
+ * Apply manual user overrides (BPM, beat offset ms, meter) non-destructively on top of
+ * the raw analysis result so original server values are never lost.
+ */
+export function applyManualRhythmOverrides(
+  raw: RhythmAnalysis,
+  overrides: ManualRhythmOverrides | null | undefined,
+): RhythmAnalysis {
+  if (!overrides) return raw;
+  const hasBpm = typeof overrides.bpmOverride === "number" && Number.isFinite(overrides.bpmOverride) && overrides.bpmOverride > 0;
+  const hasOffset = typeof overrides.beatOffsetMs === "number" && Number.isFinite(overrides.beatOffsetMs) && overrides.beatOffsetMs !== 0;
+  const hasMeter = overrides.meterOverride !== null && overrides.meterOverride !== undefined;
+  if (!hasBpm && !hasOffset && !hasMeter) return raw;
+
+  const effectiveBpm = hasBpm ? (overrides.bpmOverride as number) : raw.globalBpm;
+  const effectiveMeter = hasMeter && overrides.meterOverride ? overrides.meterOverride : raw.meter;
+  const baseOffset = raw.phaseOffsetSec ?? 0;
+  const effectiveOffsetSec = baseOffset + (overrides.beatOffsetMs || 0) / 1000;
+  const beatGrid = buildBeatGrid(raw.durationSec, effectiveBpm, raw.sampleRate, effectiveMeter.numerator, effectiveOffsetSec);
+  const windows = raw.featureEvents.length > 0
+    ? verifyTenSecondWindows(raw.durationSec, beatGrid, raw.featureEvents)
+    : raw.windows;
+  const medians = windows.flatMap((w) => (w.medianDeviationMs === null ? [] : [w.medianDeviationMs]));
+
+  return {
+    ...raw,
+    globalBpm: effectiveBpm,
+    meter: effectiveMeter,
+    beatGrid,
+    windows,
+    overallMedianDeviationMs: raw.featureEvents.length > 0 ? median(medians) : raw.overallMedianDeviationMs,
+    overallMaxDeviationMs: raw.featureEvents.length > 0
+      ? windows.reduce<number | null>((max, w) => (w.maxDeviationMs === null ? max : Math.max(max ?? 0, w.maxDeviationMs)), null)
+      : raw.overallMaxDeviationMs,
+    phaseOffsetSec: effectiveOffsetSec,
+    tempoMap: [{ timeSec: 0, sampleIndex: 0, bpm: effectiveBpm, confidence: 1, source: "manual" }],
+  };
+}
+
 export function createDemoAnalysis(durationSec = 210, bpm = 128.437, sampleRate = 48000, meterNumerator = 4, meterDenominator = 4): RhythmAnalysis {
   const beatGrid = buildBeatGrid(durationSec, bpm, sampleRate, meterNumerator);
   const featureEvents: FeatureEvent[] = [];
   for (const beat of beatGrid) {
-    // Demo data intentionally mixes full mix, bass, guitar and vocal cues.
     const sources: FeatureEvent["source"][] = beat.beatInBar === 0 ? ["drums", "bass", "full_mix"] : ["bass", "guitar", "full_mix"];
     for (const source of sources) featureEvents.push({ timeSec: beat.timeSec, sampleIndex: beat.sampleIndex, source, strength: source === "full_mix" ? 0.9 : 0.65 });
   }
@@ -139,6 +269,7 @@ export function formatTime(timeSec: number): string {
 }
 
 export function formatBpm(bpm: number): string {
+  if (!Number.isFinite(bpm)) return "—";
   return bpm.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
 }
 

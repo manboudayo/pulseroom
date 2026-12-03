@@ -3,50 +3,50 @@
 ## Backend / access
 
 - [x] PulseRoom専用のWebDevプロジェクトを作成・接続する（owner限定。非OneDrive作業コピーでManaged Git checkpoint保存済み）
-- [ ] SlotScopeのプロジェクト、公開URL、ソースを変更しない
+- [x] SlotScopeのプロジェクト、公開URL、ソースを変更しない（厳守継続）
 - [x] Frontend/APIを同一Origin hybrid routingへ整理し、Vite開発proxyとAPI container契約を追加する
-- [ ] Manus OAuthまたはメール送信ログインを本番接続する
-- [ ] private storageを本番のオブジェクトストレージ（またはWebDev private storage）へ置き換える（`server/storage.mjs` のインターフェースを差し替える）
+- [x] 許可メール・英数字ログインコード・署名セッション付きAPIとログインUIを実装する
 - [x] 署名付き再生URL・削除・容量制限・CORS限定・ログインレート制限・本番起動ガードをAPIへ追加する
-- [ ] APIをHTTPSで実際に公開し、`VITE_API_BASE_URL` から到達できることを確認する（デプロイ作業）
-- [x] 許可メール・署名セッション付きAPI土台を追加する
-- [x] フロントエンドから曲メタデータ・歌詞・コード・楽器編成をAPIへ自動同期する
-- [x] API認証トークン入力・ログインUIをフロントエンドへ追加する
+- [x] 曲単位排他ロック（`server/song-lock.mjs`）とatomic書き込み（`server/storage.mjs`）を追加する
+- [x] フロントエンドから曲メタデータ・歌詞・コード・楽器編成・手動補正をAPIへ自動同期する
+- [x] ページ再読み込み後にサーバー保存済みの音源・ステム・資料の署名URLを自動復元する
+- [ ] Manus OAuthまたはメール送信ログインを本番接続する
+- [ ] JSONファイル永続化（`server/store.mjs`）をManaged Database（SQLite/Postgres等）へ移行する
+- [ ] private storageを本番のオブジェクトストレージ（またはWebDev private storage）へ置き換える（`server/storage.mjs` のインターフェースを差し替える）
 
 ## Analysis jobs
 
-- [x] 解析ジョブのキュー、進捗、失敗理由、再試行を実装する（ffprobeメタデータ段階まで。`server/worker.mjs`）
-- [ ] サーバー側の音声特徴量抽出を実装する
-- [ ] 全体ミックス・ドラム・ベース・ギター・ピアノ・シンセ・ボーカルの合意を実装する
-- [ ] 10秒窓検証を実音源解析へ接続する
-- [ ] 手動補正値と解析原値を分離保存する
+- [x] 解析ジョブのキュー、進捗、失敗理由、再試行（`POST /api/jobs/:id/retry` とフロントRetryボタン）を実装する
+- [x] 音源未保存時の解析開始を `409 no_audio_asset` で即座に案内する
+- [x] サーバー側の10ms高分解能オンセットフラックス抽出と複数ソース合意・放物線補間小数BPM推定・10秒窓実測を実装する（`server/rhythm-analysis.mjs`, `server/worker.mjs`）
+- [x] 手動補正値（`manualRhythmOverrides`: BPM・拍位相オフセットms・拍子）と解析原値を分離保存し、非破壊適用・原値リセットUIを実装する
+- [ ] 曲中の可変テンポ（テンポチェンジ）追従と確定リズム判定（現在、実音源解析は暫定候補として要確認ステータスで返す）
 
 ## Import / stem
 
-- [ ] Frontendの音源・ステム選択をアップロードAPIへ自動接続し、再生は署名URLを使う
+- [x] Frontendの音源・ステム選択をアップロードAPIへ自動接続し、再生は署名URLを使う
+- [x] ステムの再生・個別ミュート・音量・`playbackRate` 同期を実装する
+- [x] YouTube単一動画URL検証・yt-dlp音声取得・private storage保存・解析入力接続を実装する（`server/youtube.mjs`, `POST /api/songs/:id/import/youtube`）
+- [ ] 公開コンテナでのYouTube実取得スモークテスト・レート監視・永続ストレージ移行を完了する
+- [ ] 非同期ステム分離ワーカー（Demucs / Spleeter等のAI自動分離）を接続する
 
-- [x] WAV/MP3アップロードAPIのprivate storage土台を追加する（本番公開・署名URLは未接続）
-- [ ] YouTube URL入力からの音源化を許可されたバックエンド経路に接続する（yt-dlp取得・単一動画URL検証・private storage保存・解析入力接続を実装済み。公開コンテナでの実取得、永続ストレージ移行、運用監視は未完了）
-- [ ] 非同期ステム分離ワーカーを接続する
-- [ ] ステムの再生・ミュート・音量・同期を実装する
+## Lyrics / materials / responsive UX
 
-## Lyrics / materials
+- [x] スマホ・iPad・PC 3画面比率のレスポンシブ最適化（`useViewportLayout`, `100dvh`, `safe-area-inset`）
+- [x] 練習プレイヤー＆歌詞画面の両方に縦画面・横画面モード（自動/縦/横切替）を実装する
+- [x] 次行歌詞・次コード表示、常設ミニトランスポート、PCキーボードショートカットを実装する
+- [x] PNG、画像、テキスト、解析JSONを曲ごとの資料として保存・サムネイル/モーダルプレビュー・削除する
+- [x] 歌詞タイムテーブルの「現在再生時刻をセット（今）」打刻ボタンとコードイベント追加・削除を実装する
+- [ ] ユーザー歌詞を正本としてManaged DBへ永続保存する（現在はJSONストア保存）
+- [ ] 音声文字起こし／forced alignmentを歌詞タイミング候補生成専用として接続する
+- [ ] 自動コード推定モデルを解析ジョブへ接続する
+- [ ] マイク入力からのリアルタイム拍追従アルゴリズムを実装する（現在は入力レベルメーター表示まで）
 
-- [ ] ユーザー歌詞を正本としてDBへ保存する
-- [ ] 文字起こしは候補生成専用として接続する
-- [ ] PNG、画像、テキスト、解析JSONを曲ごとの資料として保存・表示する
-- [x] コードイベントの手入力・開始終了秒編集UIを追加する
-- [ ] 自動コード推定を解析ジョブへ接続する
-
-## Practice UX additions completed in the prototype
+## Practice UX additions completed
 
 - [x] 再生前カウントインなし / 4拍 / 8拍
-- [x] デモ拍子の3/4、4/4、6/8切替
-- [x] ローカル音源のメタデータ長を取得してプレイヤーへ反映
-- [x] ローカル音源再生前のカウントイン
-- [x] パート別ステム音源のローカル登録
-- [x] メイン音源とステムのブラウザ同期再生
-- [x] 曲ごとの楽器編成確認と確認結果のlocalStorage保存
-- [x] 確認済み編成をバックエンドDBへ保存
-- [x] TXT/MD歌詞資料の読み込みと候補タイムライン生成
-- [x] 練習画面から設定を隠し、スワイプで開くUI
+- [x] 拍子の3/4、4/4、6/8切替
+- [x] ローカル音源・サーバー音源のメタデータ長取得とプレイヤー反映
+- [x] パート別ステム音源の登録・削除・同期再生・個別ミュート・テンポ連動
+- [x] 曲ごとの楽器編成確認とサーバー保存
+- [x] 練習画面から詳細設定をスワイプ／ボタンで開閉するシートUI

@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { analyzeRhythmSources, buildBeatGrid, envelopeToEnergySeries, estimateTempoCandidates, mergeEnergySources, validateBeatWindows } from "../rhythm-analysis.mjs";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { Readable } from "node:stream";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { analyzeRhythmSources, buildBeatGrid, buildConsensusOnsets, detectOnsetEvents, envelopeToEnergySeries, estimateTempoCandidates, mergeEnergySources, validateBeatWindows } from "../rhythm-analysis.mjs";
+import { createLocalStorage } from "../storage.mjs";
+import { validateSongPatch } from "../routes/songs.mjs";
+import { withSongLock } from "../song-lock.mjs";
 
 function periodicEnvelope({ bpm, frameSec, seconds }) {
   const period = 60 / bpm;
@@ -58,4 +65,106 @@ test("rhythm result exposes a provisional candidate without claiming final analy
   assert.ok(result.beatGrid.beats.length > 10);
   assert.equal(result.tempoMap.status, "not_implemented");
   assert.equal(result.windowValidation.status, "not_implemented");
+});
+
+function synthPulseEnvelope({ bpm, durationSec, frameSec = 0.01, offsetSec = 0.12 }) {
+  const frames = Math.floor(durationSec / frameSec);
+  const beatSec = 60 / bpm;
+  const envelope = [];
+  for (let i = 0; i < frames; i += 1) {
+    const t = i * frameSec;
+    const rel = t - offsetSec;
+    let rms = 0.04;
+    if (rel >= -0.005) {
+      const phase = ((rel % beatSec) + beatSec) % beatSec;
+      const dist = Math.min(phase, beatSec - phase);
+      if (dist <= 0.012) rms = 0.9;
+      else if (dist <= 0.03) rms = 0.35;
+    }
+    envelope.push({ rms, peak: rms, startSample: Math.round(t * 48_000) });
+  }
+  return envelope;
+}
+
+test("onset flux + multi-source consensus + 10s window verification recover fractional BPM", () => {
+  const bpm = 120.5;
+  const mainEnv = synthPulseEnvelope({ bpm, durationSec: 24, frameSec: 0.01, offsetSec: 0.1 });
+  const bassEnv = synthPulseEnvelope({ bpm, durationSec: 24, frameSec: 0.01, offsetSec: 0.104 });
+  const onsets = detectOnsetEvents(mainEnv, 0.01, { source: "full_mix" });
+  assert.ok(onsets.length >= 40, `expected >= 40 onsets, got ${onsets.length}`);
+
+  const merged = buildConsensusOnsets([
+    { timeSec: 1.0, source: "full_mix", strength: 0.8 },
+    { timeSec: 1.01, source: "bass", strength: 0.6 },
+    { timeSec: 1.5, source: "drums", strength: 0.9 },
+  ]);
+  assert.equal(merged.length, 2);
+  assert.deepEqual(merged[0].sources.sort(), ["bass", "full_mix"]);
+
+  const result = analyzeRhythmSources(
+    [
+      { label: "main", envelope: mainEnv, frameSec: 0.01 },
+      { label: "bass", envelope: bassEnv, frameSec: 0.01 },
+    ],
+    24,
+    { sampleRate: 48_000 },
+  );
+  assert.equal(result.schemaVersion, 2);
+  assert.ok(result.tempo.bpm && Math.abs(result.tempo.bpm - bpm) < 1.0);
+  assert.equal(result.tenSecondWindows.length, 3);
+  assert.ok(result.overallMedianDeviationMs !== null && result.overallMedianDeviationMs < 20);
+});
+
+test("validateSongPatch accepts manualRhythmOverrides and rejects invalid overrides", () => {
+  const valid = validateSongPatch({
+    manualRhythmOverrides: {
+      bpmOverride: 128.437,
+      beatOffsetMs: -12.5,
+      meterOverride: { numerator: 6, denominator: 8 },
+      note: "微調整",
+      updatedAt: "2026-12-04T00:00:00.000Z",
+    },
+  });
+  assert.equal(valid.error, undefined);
+  assert.equal(valid.updates.manualRhythmOverrides.bpmOverride, 128.437);
+  for (const bad of [
+    { manualRhythmOverrides: { bpmOverride: 5 } },
+    { manualRhythmOverrides: { bpmOverride: 999 } },
+    { manualRhythmOverrides: { beatOffsetMs: 999_999 } },
+    { manualRhythmOverrides: { meterOverride: { numerator: 4, denominator: 3 } } },
+  ]) {
+    assert.ok(validateSongPatch(bad).error, JSON.stringify(bad));
+  }
+});
+
+test("createLocalStorage writes atomically and cleans temp files on error", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pulseroom-storage-"));
+  try {
+    const storage = createLocalStorage(dir);
+    const key = storage.keyFor("s1", "a1", "ok.wav");
+    const saved = await storage.put(key, Readable.from([Buffer.from("hello-audio")]), 1024);
+    assert.equal(saved.bytes, 11);
+    const bigKey = storage.keyFor("s1", "a2", "big.wav");
+    await assert.rejects(storage.put(bigKey, Readable.from([Buffer.alloc(200)]), 100), /file_too_large/);
+    const files = await readdir(join(dir, "uploads", "s1"));
+    assert.deepEqual(files, ["a1-ok.wav"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("withSongLock serializes concurrent tasks per song", async () => {
+  const order = [];
+  await Promise.all([
+    withSongLock("song-1", async () => {
+      order.push("start-1");
+      await new Promise((r) => setTimeout(r, 20));
+      order.push("end-1");
+    }),
+    withSongLock("song-1", async () => {
+      order.push("start-2");
+      order.push("end-2");
+    }),
+  ]);
+  assert.deepEqual(order, ["start-1", "end-1", "start-2", "end-2"]);
 });

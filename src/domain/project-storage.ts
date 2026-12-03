@@ -1,4 +1,4 @@
-import type { RhythmAnalysis, SongProject, TrackAsset } from "./music";
+import type { AudioMetaSummary, ManualRhythmOverrides, RhythmAnalysis, SongProject, TrackAsset } from "./music";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -44,6 +44,25 @@ function rhythmValue(value: unknown, fallback: RhythmAnalysis): RhythmAnalysis {
   } as RhythmAnalysis;
 }
 
+function restoreManualOverrides(value: unknown): ManualRhythmOverrides | null {
+  if (!isRecord(value)) return null;
+  const bpmOverride = typeof value.bpmOverride === "number" && Number.isFinite(value.bpmOverride) ? value.bpmOverride : null;
+  const beatOffsetMs = finite(value.beatOffsetMs, 0);
+  const meterOverride = isRecord(value.meterOverride)
+    ? {
+        numerator: finite(value.meterOverride.numerator, 4),
+        denominator: finite(value.meterOverride.denominator, 4),
+      }
+    : null;
+  return {
+    bpmOverride,
+    beatOffsetMs,
+    meterOverride,
+    note: typeof value.note === "string" ? value.note : null,
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : new Date().toISOString(),
+  };
+}
+
 export function toPersistableProject(project: SongProject): SongProject {
   return {
     ...project,
@@ -68,6 +87,8 @@ export function restoreProject(value: unknown, fallback: SongProject): SongProje
     lyricLines: Array.isArray(value.lyricLines) ? value.lyricLines : fallback.lyricLines,
     sections: Array.isArray(value.sections) ? value.sections : fallback.sections,
     rhythm: rhythmValue(value.rhythm, fallback.rhythm),
+    manualRhythmOverrides: restoreManualOverrides(value.manualRhythmOverrides),
+    audioMeta: isRecord(value.audioMeta) ? (value.audioMeta as unknown as AudioMetaSummary) : null,
     futureCodes: Array.isArray(value.futureCodes) ? value.futureCodes : fallback.futureCodes,
     analysisJobId: typeof value.analysisJobId === "string" ? value.analysisJobId : null,
     updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : fallback.updatedAt,

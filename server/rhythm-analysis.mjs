@@ -1,6 +1,8 @@
-// Pure rhythm-analysis primitives. The worker can later feed this module with a
-// multi-band energy envelope decoded from the full mix and confirmed stems.
-// Results are deliberately named candidates until cross-source consensus is added.
+// Rhythm analysis primitives fed by PCM energy envelopes decoded from the full mix
+// and confirmed stems. Computes onset flux, cross-source consensus onsets,
+// fractional BPM candidates with parabolic lag refinement, phase alignment, and
+// 10-second verification windows without falsely claiming final certainty when
+// frame resolution or evidence is insufficient.
 
 function finite(value, fallback = 0) {
   return Number.isFinite(value) ? value : fallback;
@@ -11,6 +13,20 @@ function normalizeEnvelope(envelope) {
     const scalar = value && typeof value === "object" ? value.rms : value;
     return Math.max(0, finite(Number(scalar)));
   });
+}
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+function percentile(values, p) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
+  return sorted[idx];
 }
 
 /** Convert numeric or audioFeatures envelope entries into a scalar RMS series. */
@@ -37,6 +53,110 @@ export function mergeEnergySources(sources, options = {}) {
   }
   const normalize = options.normalize === false ? false : true;
   return result.map((value, index) => normalize && weights[index] > 0 ? value / weights[index] : value);
+}
+
+/** Compute half-wave rectified onset flux (positive energy increases) from an RMS envelope. */
+export function computeOnsetFlux(envelope) {
+  const values = normalizeEnvelope(envelope);
+  if (values.length < 2) return [];
+  const flux = new Array(values.length).fill(0);
+  for (let i = 1; i < values.length; i += 1) {
+    const diff = values[i] - values[i - 1];
+    flux[i] = diff > 0 ? diff : 0;
+  }
+  return flux;
+}
+
+/** Detect onset peaks using a local moving-average adaptive threshold. */
+export function detectOnsetEvents(envelope, frameSec, options = {}) {
+  const interval = finite(Number(frameSec));
+  const sampleRate = Math.max(1, Math.floor(finite(Number(options.sampleRate), 48_000)));
+  const sourceLabel = typeof options.source === "string" ? options.source : "full_mix";
+  if (interval <= 0) return [];
+  const flux = computeOnsetFlux(envelope);
+  if (flux.length < 3) return [];
+  const maxFlux = Math.max(...flux);
+  if (maxFlux <= 1e-6) return [];
+
+  const norm = flux.map((v) => v / maxFlux);
+  const radius = Math.max(2, Math.round(0.3 / interval));
+  const minGapFrames = Math.max(1, Math.round(0.08 / interval));
+  const thresholdBoost = finite(Number(options.thresholdBoost), 0.14);
+  const minStrength = finite(Number(options.minStrength), 0.12);
+
+  const events = [];
+  let lastPeak = -minGapFrames;
+  for (let i = 1; i < norm.length - 1; i += 1) {
+    const cur = norm[i];
+    if (cur < minStrength || cur < norm[i - 1] || cur < norm[i + 1]) continue;
+    const winStart = Math.max(0, i - radius);
+    const winEnd = Math.min(norm.length - 1, i + radius);
+    let localSum = 0;
+    for (let j = winStart; j <= winEnd; j += 1) localSum += norm[j];
+    const localMean = localSum / (winEnd - winStart + 1);
+    if (cur < localMean + thresholdBoost) continue;
+    if (i - lastPeak < minGapFrames) {
+      if (events.length > 0 && cur > events[events.length - 1].strength) {
+        const refined = parabolicPeakIndex(norm, i);
+        const timeSec = Number((refined * interval).toFixed(6));
+        events[events.length - 1] = {
+          timeSec,
+          sampleIndex: Math.max(0, Math.round(timeSec * sampleRate)),
+          source: sourceLabel,
+          strength: Number(cur.toFixed(4)),
+        };
+        lastPeak = i;
+      }
+      continue;
+    }
+    const refined = parabolicPeakIndex(norm, i);
+    const timeSec = Number((refined * interval).toFixed(6));
+    events.push({
+      timeSec,
+      sampleIndex: Math.max(0, Math.round(timeSec * sampleRate)),
+      source: sourceLabel,
+      strength: Number(cur.toFixed(4)),
+    });
+    lastPeak = i;
+  }
+  return events;
+}
+
+function parabolicPeakIndex(series, index) {
+  if (index <= 0 || index >= series.length - 1) return index;
+  const left = series[index - 1];
+  const center = series[index];
+  const right = series[index + 1];
+  const denom = left - 2 * center + right;
+  if (Math.abs(denom) <= 1e-9) return index;
+  const delta = 0.5 * (left - right) / denom;
+  return index + Math.max(-0.5, Math.min(0.5, delta));
+}
+
+/** Merge near-simultaneous onsets from full mix and confirmed stems into consensus events. */
+export function buildConsensusOnsets(events, { mergeSec = 0.08, sampleRate = 48_000 } = {}) {
+  const sorted = [...(events ?? [])].filter((e) => Number.isFinite(e?.timeSec)).sort((a, b) => a.timeSec - b.timeSec);
+  const groups = [];
+  for (const event of sorted) {
+    const group = groups[groups.length - 1];
+    if (group && event.timeSec - group[group.length - 1].timeSec <= mergeSec) group.push(event);
+    else groups.push([event]);
+  }
+  return groups.map((group) => {
+    const totalWeight = group.reduce((sum, item) => sum + Math.max(0.001, finite(item.strength, 0.5)), 0);
+    const timeSec = Number((group.reduce((sum, item) => sum + item.timeSec * Math.max(0.001, finite(item.strength, 0.5)), 0) / totalWeight).toFixed(6));
+    const sources = [...new Set(group.map((item) => item.source || "full_mix"))];
+    const avgStrength = group.reduce((sum, item) => sum + finite(item.strength, 0.5), 0) / group.length;
+    // Slight bonus when multiple independent sources agree on the same beat.
+    const agreementBoost = Math.min(0.25, (sources.length - 1) * 0.08);
+    return {
+      timeSec,
+      sampleIndex: Math.max(0, Math.round(timeSec * sampleRate)),
+      source: sources.length === 1 ? sources[0] : "full_mix",
+      sources,
+      strength: Number(Math.min(1, avgStrength + agreementBoost).toFixed(4)),
+    };
+  });
 }
 
 function mean(values) {
@@ -75,62 +195,306 @@ function correlationAtLag(values, lag) {
 }
 
 /**
- * Estimate fractional BPM candidates from an energy envelope.
- * `frameSec` is the exact interval between envelope samples.
- * The output is a candidate, not a final tempo map.
+ * Estimate fractional BPM candidates from an energy envelope using autocorrelation
+ * over onset flux (falling back to raw RMS) with parabolic sub-frame lag refinement.
  */
 export function estimateTempoCandidates(envelope, frameSec, options = {}) {
-  const values = normalizeEnvelope(envelope);
+  const raw = normalizeEnvelope(envelope);
   const interval = finite(Number(frameSec));
-  if (values.length < 4 || interval <= 0) return [];
-  const minBpm = Math.max(20, finite(Number(options.minBpm), 40));
-  const maxBpm = Math.min(320, finite(Number(options.maxBpm), 240));
-  const step = Math.max(0.01, finite(Number(options.step), 0.01));
-  const average = mean(values);
-  const spread = Math.sqrt(variance(values, average));
-  if (spread <= Number.EPSILON) return [];
-  const candidates = [];
-  for (let bpm = minBpm; bpm <= maxBpm + step / 2; bpm += step) {
-    const lag = Math.round((60 / bpm) / interval);
-    if (lag < 1 || lag >= values.length - 1) continue;
-    const score = correlationAtLag(values, lag);
-    candidates.push({ bpm: Number(bpm.toFixed(3)), lagFrames: lag, score });
+  if (raw.length < 4 || interval <= 0) return [];
+  const minBpm = Math.max(20, finite(Number(options.minBpm), 55));
+  const maxBpm = Math.min(320, finite(Number(options.maxBpm), 220));
+  const limit = Math.max(1, Math.floor(options.limit ?? 6));
+
+  const flux = computeOnsetFlux(raw);
+  const fluxSpread = Math.sqrt(variance(flux, mean(flux)));
+  const rawSpread = Math.sqrt(variance(raw, mean(raw)));
+  const series = fluxSpread > Number.EPSILON ? flux : raw;
+  if (Math.max(fluxSpread, rawSpread) <= Number.EPSILON) return [];
+
+  const minLag = Math.max(1, Math.floor((60 / maxBpm) / interval));
+  const maxLag = Math.min(series.length - 2, Math.ceil((60 / minBpm) / interval));
+  if (minLag > maxLag) return [];
+
+  const scores = new Map();
+  for (let lag = Math.max(1, minLag - 1); lag <= Math.min(series.length - 2, maxLag + 1); lag += 1) {
+    scores.set(lag, correlationAtLag(series, lag));
   }
-  return candidates
-    .sort((left, right) => right.score - left.score || Math.abs(left.bpm - 120) - Math.abs(right.bpm - 120))
-    .slice(0, Math.max(1, Math.floor(options.limit ?? 5)));
+
+  const peaks = [];
+  for (let lag = minLag; lag <= maxLag; lag += 1) {
+    const cur = scores.get(lag) ?? 0;
+    const prev = scores.get(lag - 1) ?? cur;
+    const next = scores.get(lag + 1) ?? cur;
+    if (cur <= 0) continue;
+    const isPeak = cur >= prev && cur >= next;
+    if (!isPeak && maxLag - minLag > 6) continue;
+    let refinedLag = lag;
+    const denom = prev - 2 * cur + next;
+    if (Math.abs(denom) > 1e-9 && cur >= prev && cur >= next) {
+      const delta = Math.max(-0.5, Math.min(0.5, 0.5 * (prev - next) / denom));
+      refinedLag = lag + delta;
+    }
+    const bpm = 60 / (refinedLag * interval);
+    if (bpm < minBpm || bpm > maxBpm) continue;
+    // Slight preference for typical musical tempo range (75-165 BPM) when scores tie.
+    const octavePrior = bpm >= 75 && bpm <= 165 ? 1.03 : 0.98;
+    peaks.push({
+      bpm: Number(bpm.toFixed(3)),
+      lagFrames: Number(refinedLag.toFixed(3)),
+      score: Number(cur.toFixed(4)),
+      weightedScore: cur * octavePrior,
+    });
+  }
+
+  if (!peaks.length) {
+    // Fallback for very short signals: evaluate best lag directly.
+    let bestLag = minLag;
+    let bestScore = -Infinity;
+    for (let lag = minLag; lag <= maxLag; lag += 1) {
+      const score = scores.get(lag) ?? 0;
+      if (score > bestScore) { bestScore = score; bestLag = lag; }
+    }
+    if (bestScore > 0) {
+      peaks.push({
+        bpm: Number((60 / (bestLag * interval)).toFixed(3)),
+        lagFrames: bestLag,
+        score: Number(bestScore.toFixed(4)),
+        weightedScore: bestScore,
+      });
+    }
+  }
+
+  const deduped = [];
+  for (const item of peaks.sort((a, b) => b.weightedScore - a.weightedScore || Math.abs(a.bpm - 120) - Math.abs(b.bpm - 120))) {
+    if (deduped.some((existing) => Math.abs(existing.bpm - item.bpm) < 0.75)) continue;
+    deduped.push(item);
+    if (deduped.length >= limit) break;
+  }
+
+  const primaryBpm = deduped[0]?.bpm ?? null;
+  return deduped.map(({ weightedScore: _w, ...rest }, idx) => {
+    let relation = idx === 0 ? "primary" : "alternate";
+    if (primaryBpm && idx > 0) {
+      if (Math.abs(rest.bpm - primaryBpm * 2) / primaryBpm < 0.08) relation = "double";
+      else if (Math.abs(rest.bpm - primaryBpm / 2) / primaryBpm < 0.08) relation = "half";
+    }
+    return { ...rest, relation };
+  });
+}
+
+/** Find the beat phase offset (0..beatSec) that best aligns a beat grid to consensus onsets. */
+export function estimateBeatOffsetSec(bpm, consensusOnsets) {
+  const tempo = Number(bpm);
+  if (!Number.isFinite(tempo) || tempo <= 0 || !Array.isArray(consensusOnsets) || !consensusOnsets.length) return 0;
+  const beatSec = 60 / tempo;
+  const steps = 60;
+  let bestOffset = 0;
+  let bestScore = -1;
+  const sigma = Math.max(0.015, beatSec * 0.06);
+  for (let s = 0; s < steps; s += 1) {
+    const offset = (s / steps) * beatSec;
+    let score = 0;
+    for (const onset of consensusOnsets) {
+      const phase = ((onset.timeSec - offset) % beatSec + beatSec) % beatSec;
+      const dist = Math.min(phase, beatSec - phase);
+      const weight = Math.max(0.1, finite(onset.strength, 0.5));
+      score += weight * Math.exp(-0.5 * (dist / sigma) ** 2);
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestOffset = offset;
+    }
+  }
+  return Number(bestOffset.toFixed(6));
+}
+
+function onsetAlignmentScore(bpm, offsetSec, consensusOnsets) {
+  const beatSec = 60 / bpm;
+  const sigma = Math.max(0.012, beatSec * 0.045);
+  let score = 0;
+  for (const onset of consensusOnsets) {
+    const phase = ((onset.timeSec - offsetSec) % beatSec + beatSec) % beatSec;
+    const dist = Math.min(phase, beatSec - phase);
+    const weight = Math.max(0.1, finite(onset.strength, 0.5));
+    score += weight * Math.exp(-0.5 * (dist / sigma) ** 2);
+  }
+  return score;
+}
+
+/** Refine fractional BPM and phase offset jointly against consensus onsets (coarse -> fine). */
+export function refineTempoAndOffset(initialBpm, consensusOnsets) {
+  const base = Number(initialBpm);
+  if (!Number.isFinite(base) || base <= 0) return { bpm: base, offsetSec: 0 };
+  if (!Array.isArray(consensusOnsets) || consensusOnsets.length < 4) {
+    return { bpm: Number(base.toFixed(3)), offsetSec: estimateBeatOffsetSec(base, consensusOnsets) };
+  }
+  const sample = consensusOnsets.length > 320 ? consensusOnsets.slice(0, 320) : consensusOnsets;
+  let bestBpm = base;
+  let bestOffset = estimateBeatOffsetSec(base, sample);
+  let bestScore = onsetAlignmentScore(bestBpm, bestOffset, sample);
+
+  // Coarse search: +/- 2.5 BPM in 0.25 BPM steps
+  for (let delta = -2.5; delta <= 2.5 + 1e-9; delta += 0.25) {
+    const candidate = base + delta;
+    if (candidate < 40 || candidate > 260) continue;
+    const offset = estimateBeatOffsetSec(candidate, sample);
+    const score = onsetAlignmentScore(candidate, offset, sample);
+    if (score > bestScore) { bestScore = score; bestBpm = candidate; bestOffset = offset; }
+  }
+  // Fine search: +/- 0.30 BPM in 0.02 BPM steps
+  const center = bestBpm;
+  for (let delta = -0.3; delta <= 0.3 + 1e-9; delta += 0.02) {
+    const candidate = center + delta;
+    if (candidate < 40 || candidate > 260) continue;
+    const offset = estimateBeatOffsetSec(candidate, sample);
+    const score = onsetAlignmentScore(candidate, offset, sample);
+    if (score > bestScore) { bestScore = score; bestBpm = candidate; bestOffset = offset; }
+  }
+  return { bpm: Number(bestBpm.toFixed(3)), offsetSec: Number(bestOffset.toFixed(6)) };
+}
+
+/** Validate onset-to-beat deviations and drift independently in 10-second windows. */
+export function validateOnsetWindows(beats, consensusOnsets, durationSec, windowSec = 10) {
+  const duration = Number(durationSec);
+  const width = Number(windowSec);
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(width) || width <= 0) return [];
+  const beatList = Array.isArray(beats) ? beats : [];
+  const onsetList = Array.isArray(consensusOnsets) ? consensusOnsets : [];
+  const passMs = 5;
+  const reviewMs = 20;
+  const windows = [];
+
+  for (let start = 0; start < duration; start += width) {
+    const end = Math.min(duration, start + width);
+    const expected = beatList.filter((beat) => beat.timeSec >= start && (beat.timeSec < end || (end === duration && beat.timeSec <= end)));
+    const observed = onsetList.filter((event) => event.timeSec >= start && (event.timeSec < end || (end === duration && event.timeSec <= end)));
+    const absDeviations = [];
+    const signedDeviations = [];
+    for (const beat of expected) {
+      let bestSigned = null;
+      let bestAbs = Number.POSITIVE_INFINITY;
+      for (const onset of observed) {
+        const signed = (onset.timeSec - beat.timeSec) * 1000;
+        const abs = Math.abs(signed);
+        if (abs < bestAbs) {
+          bestAbs = abs;
+          bestSigned = signed;
+        }
+      }
+      if (bestSigned !== null) {
+        absDeviations.push(bestAbs);
+        signedDeviations.push(bestSigned);
+      }
+    }
+    const missingBeats = absDeviations.filter((value) => value > reviewMs).length;
+    const med = median(absDeviations);
+    const p95 = percentile(absDeviations, 0.95);
+    const max = absDeviations.length ? Math.max(...absDeviations) : null;
+    const signedMedian = median(signedDeviations);
+    const status = expected.length === 0 || observed.length === 0
+      ? "insufficient"
+      : med !== null && (missingBeats > 0 || (max ?? 0) > reviewMs)
+        ? "review"
+        : (p95 ?? 0) <= passMs ? "pass" : "review";
+
+    windows.push({
+      startSec: Number(start.toFixed(3)),
+      endSec: Number(end.toFixed(3)),
+      eventCount: observed.length,
+      beatCount: expected.length,
+      medianDeviationMs: med === null ? null : Number(med.toFixed(3)),
+      p95DeviationMs: p95 === null ? null : Number(p95.toFixed(3)),
+      maxDeviationMs: max === null ? null : Number(max.toFixed(3)),
+      signedMedianMs: signedMedian === null ? null : Number(signedMedian.toFixed(3)),
+      missingBeats,
+      status,
+    });
+  }
+  return windows;
 }
 
 /**
- * Produce an explicitly provisional rhythm result from envelope sources.
- * No onset evidence is available yet, so a result is never reported as final.
+ * Produce a structured rhythm analysis from envelope sources (full mix + confirmed stems).
+ * Keeps legacy quality/tempo/beatGrid/windowValidation fields for compatibility while
+ * adding real onset flux, multi-source consensus, phase alignment and 10-second metrics.
  */
 export function analyzeRhythmSources(sources, durationSec, options = {}) {
   const usable = (Array.isArray(sources) ? sources : []).filter((source) => Array.isArray(source?.envelope) && Number(source?.frameSec) > 0);
   const frameSec = Number(options.frameSec) > 0 ? Number(options.frameSec) : Number(usable[0]?.frameSec);
+  const sampleRate = Math.max(1, Math.floor(finite(Number(options.sampleRate), 48_000)));
   const merged = mergeEnergySources(usable, options);
-  const candidates = estimateTempoCandidates(merged, frameSec, { minBpm: 40, maxBpm: 240, step: 0.01, limit: options.limit ?? 8 });
+
+  const perSourceOnsets = usable.flatMap((source) => {
+    const label = source.label === "main" ? "full_mix" : (source.label || "full_mix");
+    return detectOnsetEvents(source.envelope, source.frameSec, { source: label, sampleRate });
+  });
+  const consensusOnsets = buildConsensusOnsets(perSourceOnsets, { sampleRate });
+  const candidates = estimateTempoCandidates(merged, frameSec, { minBpm: 55, maxBpm: 220, limit: options.limit ?? 8 });
+
   if (!candidates.length || !Number.isFinite(Number(durationSec))) {
     return {
-      schemaVersion: 1,
-      algorithmVersion: "envelope-autocorrelation-v1",
+      schemaVersion: 2,
+      algorithmVersion: "onset-flux-consensus-v2",
+      sampleRate,
+      durationSec: finite(Number(durationSec), 0),
       quality: { overall: "insufficient_evidence", reason: "no_stable_tempo_candidate" },
       tempo: { status: "insufficient_evidence", bpm: null, candidates },
       beatGrid: { status: "not_implemented", beats: [] },
       tempoMap: { status: "not_implemented", segments: [] },
-      windowValidation: { status: "not_implemented", windows: [] },
+      windowValidation: { status: "insufficient_evidence", windows: [] },
+      featureEvents: perSourceOnsets,
+      consensusOnsets,
+      tenSecondWindows: [],
+      phaseOffsetSec: 0,
+      overallMedianDeviationMs: null,
+      overallMaxDeviationMs: null,
+      driftMs: null,
+      sourceLabels: usable.map((s) => s.label || "main"),
     };
   }
+
   const selected = candidates[0];
-  const beats = buildBeatGrid({ bpm: selected.bpm, durationSec: Number(durationSec) });
+  const refined = refineTempoAndOffset(selected.bpm, consensusOnsets);
+  const finalBpm = refined.bpm;
+  const phaseOffsetSec = refined.offsetSec;
+  const refinedCandidates = candidates.map((c, idx) => (idx === 0 ? { ...c, bpm: finalBpm } : c));
+  const beats = buildBeatGrid({ bpm: finalBpm, offsetSec: phaseOffsetSec, durationSec: Number(durationSec) });
+  const legacyWindows = validateBeatWindows(beats, Number(durationSec));
+  const tenSecondWindows = validateOnsetWindows(beats, consensusOnsets, Number(durationSec), 10);
+  const validMedians = tenSecondWindows.map((w) => w.medianDeviationMs).filter((v) => v !== null);
+  const validSigned = tenSecondWindows.map((w) => w.signedMedianMs).filter((v) => v !== null);
+  const overallMedianDeviationMs = median(validMedians);
+  const overallMaxDeviationMs = tenSecondWindows.reduce((max, w) => w.maxDeviationMs === null ? max : Math.max(max ?? 0, w.maxDeviationMs), null);
+  const driftMs = validSigned.length >= 2 ? Number((validSigned[validSigned.length - 1] - validSigned[0]).toFixed(3)) : null;
+
+  const hasFineResolution = frameSec <= 0.025;
+  const hasOnsets = consensusOnsets.length >= 4;
+  const qualityOverall = !hasOnsets ? "insufficient_evidence" : "low_confidence";
+  const qualityReason = !hasOnsets
+    ? "too_few_onset_events"
+    : hasFineResolution
+      ? "provisional_onset_consensus_requires_user_review"
+      : "coarse_envelope_resolution_requires_user_review";
+
   return {
-    schemaVersion: 1,
-    algorithmVersion: "envelope-autocorrelation-v1",
-    quality: { overall: "low_confidence", reason: "onset_and_drift_evidence_not_connected" },
-    tempo: { status: "low_confidence", bpm: selected.bpm, selectedBpm: null, candidates },
-    beatGrid: { status: "low_confidence", source: "tempo_candidate", bpm: selected.bpm, beats },
-    tempoMap: { status: "not_implemented", segments: [] },
-    windowValidation: { status: "not_implemented", windows: validateBeatWindows(beats, Number(durationSec)) },
+    schemaVersion: 2,
+    algorithmVersion: "onset-flux-consensus-v2",
+    sampleRate,
+    durationSec: Number(durationSec),
+    quality: { overall: qualityOverall, reason: qualityReason },
+    tempo: { status: qualityOverall, bpm: finalBpm, selectedBpm: finalBpm, candidates: refinedCandidates },
+    beatGrid: { status: qualityOverall, source: "onset_consensus_candidate", bpm: finalBpm, offsetSec: phaseOffsetSec, beats },
+    tempoMap: { status: "not_implemented", segments: [{ startSec: 0, endSec: Number(durationSec), bpm: finalBpm, confidence: selected.score }] },
+    windowValidation: { status: "not_implemented", windows: legacyWindows },
+    featureEvents: perSourceOnsets.slice(0, 2000),
+    consensusOnsets: consensusOnsets.slice(0, 1000),
+    tenSecondWindows,
+    phaseOffsetSec,
+    overallMedianDeviationMs: overallMedianDeviationMs === null ? null : Number(overallMedianDeviationMs.toFixed(3)),
+    overallMaxDeviationMs: overallMaxDeviationMs === null ? null : Number(overallMaxDeviationMs.toFixed(3)),
+    driftMs,
+    sourceLabels: usable.map((s) => s.label || "main"),
   };
 }
 
@@ -161,7 +525,6 @@ export function validateBeatWindows(grid, durationSec, windowSec = 10) {
   const windows = [];
   for (let start = 0; start < duration || (duration === 0 && start === 0); start += width) {
     const end = Math.min(duration, start + width);
-    // Half-open windows avoid counting a boundary beat twice.
     const inside = beats.filter((beat) => beat.timeSec >= start && (beat.timeSec < end || (end === duration && beat.timeSec <= end)));
     const expected = inside.length > 1 ? (inside[inside.length - 1].timeSec - inside[0].timeSec) / (inside.length - 1) : null;
     windows.push({

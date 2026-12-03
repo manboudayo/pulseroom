@@ -1,6 +1,7 @@
 export type AssetKind = "audio" | "image" | "lyrics" | "analysis" | "other";
 export type AnalysisStatus = "idle" | "queued" | "analyzing" | "ready" | "needs_review" | "failed";
 export type StemPart = "mix" | "vocal" | "drums" | "bass" | "guitar" | "piano" | "synth" | "strings" | "other";
+export type SelectableStemPart = Exclude<StemPart, "mix">;
 
 export interface TrackAsset {
   id: string;
@@ -8,13 +9,23 @@ export interface TrackAsset {
   kind: AssetKind;
   mimeType: string;
   bytes: number;
+  source?: string;
+  sourceUrl?: string;
   localUrl?: string;
   storageKey?: string;
+  createdAt?: string;
 }
 
 export interface StemAsset extends TrackAsset {
   kind: "audio";
   part: StemPart;
+}
+
+export interface TempoCandidate {
+  bpm: number;
+  score: number;
+  lagFrames?: number;
+  relation?: "primary" | "double" | "half" | "alternate";
 }
 
 export interface TempoPoint {
@@ -66,6 +77,39 @@ export interface RhythmAnalysis {
   driftMs: number | null;
   status: AnalysisStatus;
   note: string;
+  phaseOffsetSec?: number;
+  candidates?: TempoCandidate[];
+  sourceLabels?: string[];
+  algorithmVersion?: string;
+}
+
+/** User manual corrections kept strictly separate from raw server analysis output. */
+export interface ManualRhythmOverrides {
+  bpmOverride: number | null;
+  beatOffsetMs: number;
+  meterOverride: { numerator: number; denominator: number } | null;
+  note: string | null;
+  updatedAt: string;
+}
+
+export interface AudioStreamMeta {
+  assetId?: string;
+  formatName: string | null;
+  codec: string | null;
+  sampleRate: number | null;
+  channels: number | null;
+  channelLayout: string | null;
+  bitRate: number | null;
+  durationSec: number | null;
+  durationDeltaSec?: number | null;
+}
+
+export interface AudioMetaSummary {
+  sourceAssetId: string;
+  probedAt: string;
+  main: AudioStreamMeta;
+  stems: Record<string, AudioStreamMeta>;
+  warnings: string[];
 }
 
 export interface LyricLine {
@@ -110,6 +154,8 @@ export interface SongProject {
   lyricLines: LyricLine[];
   sections: Section[];
   rhythm: RhythmAnalysis;
+  manualRhythmOverrides?: ManualRhythmOverrides | null;
+  audioMeta?: AudioMetaSummary | null;
   futureCodes: FutureCodeEvent[];
   analysisJobId: string | null;
   confirmedStemParts?: StemPart[];

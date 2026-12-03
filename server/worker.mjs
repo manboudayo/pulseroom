@@ -8,7 +8,19 @@ import { decodeAudioEnvelope } from "./audio-envelope.mjs";
 import { analysisInputAssetIds, analysisRevision, sameAnalysisInputs, selectAnalysisTargets } from "./analysis-inputs.mjs";
 import { analyzeRhythmSources } from "./rhythm-analysis.mjs";
 
-export const PENDING_STAGES = ["tempo-map", "beat-grid", "onset-features", "stem-consensus", "window-validation"];
+export const PENDING_STAGES = ["tempo-map", "beat-grid", "stem-separation", "forced-alignment", "realtime-follow", "auto-chords"];
+
+function downsampleEnvelope(envelope, factor = 10) {
+  const result = [];
+  for (let i = 0; i < envelope.length; i += factor) {
+    const slice = envelope.slice(i, i + factor);
+    if (!slice.length) break;
+    const rms = Math.sqrt(slice.reduce((sum, f) => sum + f.rms * f.rms, 0) / slice.length);
+    const peak = slice.reduce((max, f) => Math.max(max, f.peak), 0);
+    result.push({ rms, peak, startSample: slice[0].startSample });
+  }
+  return result;
+}
 
 function fatal(code, detail) { const error = new Error(code); error.fatal = true; error.detail = detail; return error; }
 
@@ -62,7 +74,7 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
       const results = {};
       for (const [index, target] of targets.entries()) {
         results[target.label] = { assetId: target.asset.id, ...summarize(await probe(ffprobePath, storage.absolutePath(target.asset.storageKey))) };
-      if (!alive(job, song)) return;
+        if (!alive(job, song)) return;
         await update(job, { progress: Math.round(5 + (90 * (index + 1)) / targets.length) });
       }
       const warnings = [];
@@ -77,16 +89,19 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
       }
       await update(job, { stage: "features", progress: 92 });
       const featureSources = {};
+      const fineRhythmSources = [];
       for (const target of targets) {
-        const decoded = await decodeAudioEnvelope(storage.absolutePath(target.asset.storageKey), { ffmpegPath, sampleRate: 48_000, frameSamples: 4_800, maxSeconds: 15 * 60 });
+        const decoded = await decodeAudioEnvelope(storage.absolutePath(target.asset.storageKey), { ffmpegPath, sampleRate: 48_000, frameSamples: 480, maxSeconds: 15 * 60 });
+        fineRhythmSources.push({ label: target.label, envelope: decoded.envelope, frameSec: decoded.frameSec });
+        const coarse = downsampleEnvelope(decoded.envelope, 10);
         featureSources[target.label] = {
           assetId: target.asset.id,
           sampleRate: decoded.sampleRate,
-          frameSamples: decoded.frameSamples,
-          frameSec: decoded.frameSec,
+          frameSamples: decoded.frameSamples * 10,
+          frameSec: Number((decoded.frameSec * 10).toFixed(6)),
           sampleCount: decoded.sampleCount,
           durationSec: decoded.durationSec,
-          envelope: decoded.envelope.map(({ rms, peak, startSample }) => ({ rms, peak, startSample })),
+          envelope: coarse,
         };
       }
       if (!alive(job, song)) return;
@@ -96,8 +111,7 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         await update(job, { status: "superseded", error: "analysis_input_changed", finishedAt: now() });
         return;
       }
-      const rhythmSources = Object.entries(featureSources).map(([label, source]) => ({ label, envelope: source.envelope, frameSec: source.frameSec }));
-      const rhythm = analyzeRhythmSources(rhythmSources, results.main.durationSec);
+      const rhythm = analyzeRhythmSources(fineRhythmSources, results.main.durationSec, { sampleRate: results.main.sampleRate ?? 48_000 });
       song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, warnings };
       song.audioFeatures = { version: 1, method: "ffmpeg-f32le-rms-peak", generatedAt: now(), sources: featureSources };
       song.rhythm = rhythm;
