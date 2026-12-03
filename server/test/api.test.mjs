@@ -192,6 +192,8 @@ test("delete asset removes file; signed URL then 404", async () => {
 });
 
 test("delete song removes its files and jobs", async () => {
+  const replacement = await fetch(`${base}/api/songs/${songId}/assets`, { method: "POST", headers: auth({ "content-type": "audio/wav", "x-file-name": "delete.wav" }), body: Buffer.from("audio") });
+  assert.equal(replacement.status, 201);
   const job = await fetch(`${base}/api/songs/${songId}/analysis`, { method: "POST", headers: auth({ "content-type": "application/json" }), body: "{}" });
   assert.equal(job.status, 202);
   const jobId = (await json(job)).job.id;
