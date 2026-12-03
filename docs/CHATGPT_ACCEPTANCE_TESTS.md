@@ -252,7 +252,7 @@ errorCode、retryable/fatal、elapsedMs、decodedBytes、limitBytes、child exit
     "phaseSec": 0.0,
     "beats": [
       { "beatIndex": 0, "timeSec": 0.0, "evidence": "observed" },
-      { "beatIndex": 1, "timeSec": 0.471... , "evidence": "observed" }
+      { "beatIndex": 1, "timeSec": 0.471142520612 , "evidence": "observed" }
     ]
   }
 }
@@ -798,8 +798,8 @@ before/after hash、revision、diff（機密性に配慮したテスト環境の
       },
       {
         "beatIndex": 1,
-        "timeSec": 0.471...,
-        "sampleIndex": 226...,
+        "timeSec": 0.471142520612,
+        "sampleIndex": 22615,
         "evidence": "observed"
       }
     ]
@@ -815,7 +815,7 @@ before/after hash、revision、diff（機密性に配慮したテスト環境の
 }
 ```
 
-説明用の `...` は実JSONでは使用禁止。fixtureファイルには計算済みの完全な数値を記載する。
+上記の時刻・サンプル位置は127.35 BPMから算出した完全な数値を記載する。
 
 ### FIXTURE-02: 半/倍テンポ曖昧性
 
