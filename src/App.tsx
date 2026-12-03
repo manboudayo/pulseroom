@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AssetKind, LyricLine, Section, SongProject } from "./domain/music";
+import { restoreProject, toPersistableProject } from "./domain/project-storage";
 import { createDemoAnalysis, formatBpm, formatBytes, formatTime } from "./lib/rhythm";
 
 type SectionTemplate = { name: string; kind: Section["kind"]; description: string };
@@ -117,8 +118,7 @@ export default function App() {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (!stored) return fresh;
-      const parsed = JSON.parse(stored) as Partial<SongProject>;
-      return { ...fresh, ...parsed, assets: parsed.assets ?? fresh.assets, stems: parsed.stems ?? fresh.stems };
+      return restoreProject(JSON.parse(stored) as unknown, fresh);
     } catch {
       return fresh;
     }
@@ -167,7 +167,7 @@ export default function App() {
   const updateProject = (patch: Partial<SongProject>) => setProject((prev) => ({ ...prev, ...patch, updatedAt: new Date().toISOString() }));
   useEffect(() => {
     try {
-      const persistable = { ...project, assets: project.assets.map(({ localUrl: _localUrl, ...asset }) => asset) };
+      const persistable = toPersistableProject(project);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable));
     } catch {
       // Storageが使えない環境でも、画面内の練習機能は継続する。
