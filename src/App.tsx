@@ -33,6 +33,8 @@ import {
 } from "./lib/api";
 import { assetKindForFile, makeInitialProject, parseLyrics } from "./lib/lyrics";
 import { applyManualRhythmOverrides, jobStatusToRhythmStatus, normalizeServerRhythm } from "./lib/rhythm";
+import { useMicrophoneMonitor } from "./hooks/useMicrophoneMonitor";
+import { usePracticeShortcuts } from "./hooks/usePracticeShortcuts";
 import { getSharedAudioContext } from "./lib/audio-context";
 import { useViewportLayout } from "./lib/viewport";
 
@@ -127,8 +129,6 @@ export default function App() {
     ],
   );
   const [instrumentConfirmed, setInstrumentConfirmed] = useState(project.instrumentConfirmationStatus === "confirmed");
-  const [micStatus, setMicStatus] = useState<"off" | "requesting" | "ready" | "error">("off");
-  const [micLevel, setMicLevel] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlayingDemo, setIsPlayingDemo] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -136,9 +136,7 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const stemAudioRef = useRef<Record<string, HTMLAudioElement>>({});
   const audioContextRef = useRef<AudioContext | null>(null);
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const micAnalyserRef = useRef<AnalyserNode | null>(null);
-  const micFrameRef = useRef<number | null>(null);
+  const { micStatus, micLevel, startMicrophone, stopMicrophone } = useMicrophoneMonitor(audioContextRef);
   const lastBeatRef = useRef(-1);
   const practiceTouchStartRef = useRef<number | null>(null);
 
@@ -507,56 +505,6 @@ export default function App() {
     return sortedCodes.find((code) => code.startSec !== null && code.startSec > currentTime);
   }, [activeCodeIndex, sortedCodes, currentTime]);
 
-  // Microphone monitor
-  const stopMicrophone = () => {
-    if (micFrameRef.current !== null) cancelAnimationFrame(micFrameRef.current);
-    micFrameRef.current = null;
-    micStreamRef.current?.getTracks().forEach((track) => track.stop());
-    micStreamRef.current = null;
-    micAnalyserRef.current = null;
-    setMicLevel(0);
-    setMicStatus("off");
-  };
-
-  const startMicrophone = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setMicStatus("error");
-      return;
-    }
-    setMicStatus("requesting");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
-      const context = getSharedAudioContext(audioContextRef);
-      if (!context) throw new Error("AudioContext unavailable");
-      await context.resume();
-      const source = context.createMediaStreamSource(stream);
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 1024;
-      source.connect(analyser);
-      micStreamRef.current = stream;
-      micAnalyserRef.current = analyser;
-      setMicStatus("ready");
-      const data = new Uint8Array(analyser.fftSize);
-      const sample = () => {
-        analyser.getByteTimeDomainData(data);
-        let sum = 0;
-        for (const value of data) {
-          const centered = (value - 128) / 128;
-          sum += centered * centered;
-        }
-        setMicLevel(Math.min(1, Math.sqrt(sum / data.length) * 3));
-        micFrameRef.current = requestAnimationFrame(sample);
-      };
-      sample();
-    } catch {
-      stopMicrophone();
-      setMicStatus("error");
-    }
-  };
-
-  useEffect(() => () => stopMicrophone(), []);
 
   // Stem audio elements sync (URL, volume, mute, playbackRate)
   useEffect(() => {
@@ -715,37 +663,15 @@ export default function App() {
     });
   };
 
-  // Keyboard shortcuts for PC / external keyboard on iPad in practice view
-  useEffect(() => {
-    if (view !== "practice") return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      if (event.code === "Space") {
-        event.preventDefault();
-        togglePlayback();
-      } else if (event.code === "ArrowLeft") {
-        event.preventDefault();
-        seekTo(currentTime - 5);
-      } else if (event.code === "ArrowRight") {
-        event.preventDefault();
-        seekTo(currentTime + 5);
-      } else if (event.key.toLowerCase() === "l") {
-        event.preventDefault();
-        viewport.setOrientationMode(viewport.effectiveOrientation === "landscape" ? "portrait" : "landscape");
-      } else if (event.key.toLowerCase() === "c") {
-        event.preventDefault();
-        setClickEnabled((v) => !v);
-      } else if (event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        setSettingsOpen((v) => !v);
-      } else if (event.code === "Escape") {
-        setSettingsOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, currentTime, viewport.effectiveOrientation, isPlayingDemo, countInActive, countInBeats]);
+  usePracticeShortcuts(view === "practice", {
+    togglePlayback,
+    seekBy: (deltaSec) => seekTo(currentTime + deltaSec),
+    toggleOrientation: () =>
+      viewport.setOrientationMode(viewport.effectiveOrientation === "landscape" ? "portrait" : "landscape"),
+    toggleClick: () => setClickEnabled((v) => !v),
+    toggleSettings: () => setSettingsOpen((v) => !v),
+    closeSettings: () => setSettingsOpen(false),
+  });
 
   const queueUpload = (item: PendingUpload) => {
     pendingUploadsRef.current.push(item);
