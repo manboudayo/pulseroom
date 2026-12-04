@@ -180,6 +180,28 @@ export function meterSegments(bars) {
 }
 
 /**
+ * In a song whose home bar is 8 eighths (4/4), two 2/4 bars in a row are almost always one 4/4
+ * bar whose downbeat accent was no stronger than its beat 3; join such pairs. A single 2/4
+ * between 4/4 bars is kept (that is a real short bar).
+ */
+export function joinHalfBars(bars) {
+  const cover = new Map();
+  for (const b of bars) cover.set(b.length, (cover.get(b.length) ?? 0) + b.length);
+  const home = [...cover.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (home !== 8) return bars;
+  const out = [];
+  for (let i = 0; i < bars.length; i += 1) {
+    const b = bars[i];
+    const next = bars[i + 1];
+    if (b.length === 4 && next?.length === 4) {
+      out.push({ ...b, length: 8, endSec: next.endSec });
+      i += 1;
+    } else out.push(b);
+  }
+  return out;
+}
+
+/**
  * pcm: mono Float32Array; rhythm: song.rhythm from analyzeRhythmSources.
  * Returns { meterMap, tempoTimeline } (both candidates for review) or null.
  */
@@ -195,6 +217,7 @@ export function analyzeMeterAndTempo(pcm, sampleRate, rhythm, durationSec) {
   const pulses = followGradualTempo(grid, anchorTimes, durationSec);
   const accents = pulseAccents(pcm, sampleRate, pulses.map((p) => p.timeSec));
   const meter = estimateMeterMap(accents.map((a) => ({ timeSec: a.timeSec, accent: a.accent })), { pulseUnit: 8 });
+  meter.bars = joinHalfBars(meter.bars);
   const bars = meter.bars.map((b) => {
     const { numerator, denominator } = barMeter(b.length, (p) => accents[b.startIndex + p]?.onset ?? 0);
     return { startSec: round6(b.startSec), endSec: round6(Math.min(b.endSec, durationSec)), pulses: b.length, numerator, denominator };

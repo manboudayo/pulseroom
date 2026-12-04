@@ -270,3 +270,12 @@ test("PATCH validation for the user's corrected timetable", async () => {
     [],
   ]) assert.ok(validateSongPatch({ manualTimeline: bad }).error, JSON.stringify(bad));
 });
+
+test("joinHalfBars joins 2/4 pairs only in a 4/4 song", async () => {
+  const { joinHalfBars } = await import("../meter-analysis.mjs");
+  const bar = (startIndex, length) => ({ startIndex, length, startSec: startIndex * 0.25, endSec: (startIndex + length) * 0.25 });
+  const song = [bar(0, 8), bar(8, 8), bar(16, 4), bar(20, 4), bar(24, 4), bar(28, 8), bar(36, 8)];
+  assert.deepEqual(joinHalfBars(song).map((b) => b.length), [8, 8, 8, 4, 8, 8]);
+  const fiveFour = [bar(0, 10), bar(10, 10), bar(20, 4), bar(24, 4), bar(28, 10)];
+  assert.deepEqual(joinHalfBars(fiveFour).map((b) => b.length), [10, 10, 4, 4, 10]);
+});
