@@ -4,6 +4,8 @@
 // 10-second verification windows without falsely claiming final certainty when
 // frame resolution or evidence is insufficient.
 import { buildVariableBeatGrid } from "./variable-beat-grid.mjs";
+import { fitGridWithAnchor, MATCH_FRACTION, refineOnsetTime, TIMING_PASS_MAX_MS, TIMING_PASS_P95_MS, validateTimingWindows } from "./beat-timing.mjs";
+import { median, percentile } from "./stats.mjs";
 import { buildTempoMap } from "./tempo-map.mjs";
 
 function finite(value, fallback = 0) {
@@ -17,19 +19,6 @@ function normalizeEnvelope(envelope) {
   });
 }
 
-function median(values) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
-}
-
-function percentile(values, p) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
-  return sorted[idx];
-}
 
 /** Convert numeric or audioFeatures envelope entries into a scalar RMS series. */
 export function envelopeToEnergySeries(envelope) {
@@ -196,6 +185,21 @@ function correlationAtLag(values, lag) {
   return denominator > 0 ? numerator / denominator : 0;
 }
 
+function smoothSeries(values, sigmaFrames) {
+  const radius = Math.ceil(sigmaFrames * 3);
+  const kernel = Array.from({ length: radius * 2 + 1 }, (_, i) => Math.exp(-0.5 * ((i - radius) / sigmaFrames) ** 2));
+  return values.map((_, index) => {
+    let sum = 0, weight = 0;
+    for (let j = -radius; j <= radius; j += 1) {
+      const v = values[index + j];
+      if (v === undefined) continue;
+      sum += v * kernel[j + radius];
+      weight += kernel[j + radius];
+    }
+    return sum / weight;
+  });
+}
+
 /**
  * Estimate fractional BPM candidates from an energy envelope using autocorrelation
  * over onset flux (falling back to raw RMS) with parabolic sub-frame lag refinement.
@@ -211,7 +215,9 @@ export function estimateTempoCandidates(envelope, frameSec, options = {}) {
   const flux = computeOnsetFlux(raw);
   const fluxSpread = Math.sqrt(variance(flux, mean(flux)));
   const rawSpread = Math.sqrt(variance(raw, mean(raw)));
-  const series = fluxSpread > Number.EPSILON ? flux : raw;
+  // Narrow flux pulses at a non-integer frame period only line up every other beat,
+  // which made autocorrelation prefer half tempo; a small Gaussian blur fixes that.
+  const series = fluxSpread > Number.EPSILON ? smoothSeries(flux, 1.5) : raw;
   if (Math.max(fluxSpread, rawSpread) <= Number.EPSILON) return [];
 
   const minLag = Math.max(1, Math.floor((60 / maxBpm) / interval));
@@ -283,6 +289,35 @@ export function estimateTempoCandidates(envelope, frameSec, options = {}) {
     }
     return { ...rest, relation };
   });
+}
+
+/** Share of beats on a grid at `bpm` that have an onset within MATCH_FRACTION of the period. */
+function beatCoverage(bpm, consensusOnsets) {
+  const period = 60 / bpm;
+  const offset = estimateBeatOffsetSec(bpm, consensusOnsets);
+  const times = consensusOnsets.map((o) => o.timeSec);
+  if (times.length < 4) return 0;
+  const first = Math.min(...times);
+  const last = Math.max(...times);
+  const hit = new Set();
+  for (const t of times) {
+    const k = Math.round((t - offset) / period);
+    if (Math.abs(t - (offset + k * period)) <= MATCH_FRACTION * period) hit.add(k);
+  }
+  return hit.size / Math.max(1, Math.floor((last - first) / period) + 1);
+}
+
+/**
+ * Autocorrelation of a strictly periodic signal is as high at two beats as at one, so a
+ * half-tempo primary is replaced by its double when the double scores almost as well and
+ * nearly every one of its beats has an onset.
+ */
+function preferDoubleTempo(candidates, consensusOnsets, maxBpm) {
+  const primary = candidates[0];
+  if (!primary || primary.bpm * 2 > maxBpm) return null;
+  const double = candidates.find((c) => c.relation === "double");
+  if (!double || double.score < primary.score * 0.85) return null;
+  return beatCoverage(double.bpm, consensusOnsets) >= 0.8 ? double : null;
 }
 
 /** Find the beat phase offset (0..beatSec) that best aligns a beat grid to consensus onsets. */
@@ -357,64 +392,6 @@ export function refineTempoAndOffset(initialBpm, consensusOnsets) {
 }
 
 /** Validate onset-to-beat deviations and drift independently in 10-second windows. */
-export function validateOnsetWindows(beats, consensusOnsets, durationSec, windowSec = 10) {
-  const duration = Number(durationSec);
-  const width = Number(windowSec);
-  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(width) || width <= 0) return [];
-  const beatList = Array.isArray(beats) ? beats : [];
-  const onsetList = Array.isArray(consensusOnsets) ? consensusOnsets : [];
-  const passMs = 5;
-  const reviewMs = 20;
-  const windows = [];
-
-  for (let start = 0; start < duration; start += width) {
-    const end = Math.min(duration, start + width);
-    const expected = beatList.filter((beat) => beat.timeSec >= start && (beat.timeSec < end || (end === duration && beat.timeSec <= end)));
-    const observed = onsetList.filter((event) => event.timeSec >= start && (event.timeSec < end || (end === duration && event.timeSec <= end)));
-    const absDeviations = [];
-    const signedDeviations = [];
-    for (const beat of expected) {
-      let bestSigned = null;
-      let bestAbs = Number.POSITIVE_INFINITY;
-      for (const onset of observed) {
-        const signed = (onset.timeSec - beat.timeSec) * 1000;
-        const abs = Math.abs(signed);
-        if (abs < bestAbs) {
-          bestAbs = abs;
-          bestSigned = signed;
-        }
-      }
-      if (bestSigned !== null) {
-        absDeviations.push(bestAbs);
-        signedDeviations.push(bestSigned);
-      }
-    }
-    const missingBeats = absDeviations.filter((value) => value > reviewMs).length;
-    const med = median(absDeviations);
-    const p95 = percentile(absDeviations, 0.95);
-    const max = absDeviations.length ? Math.max(...absDeviations) : null;
-    const signedMedian = median(signedDeviations);
-    const status = expected.length === 0 || observed.length === 0
-      ? "insufficient"
-      : med !== null && (missingBeats > 0 || (max ?? 0) > reviewMs)
-        ? "review"
-        : (p95 ?? 0) <= passMs ? "pass" : "review";
-
-    windows.push({
-      startSec: Number(start.toFixed(3)),
-      endSec: Number(end.toFixed(3)),
-      eventCount: observed.length,
-      beatCount: expected.length,
-      medianDeviationMs: med === null ? null : Number(med.toFixed(3)),
-      p95DeviationMs: p95 === null ? null : Number(p95.toFixed(3)),
-      maxDeviationMs: max === null ? null : Number(max.toFixed(3)),
-      signedMedianMs: signedMedian === null ? null : Number(signedMedian.toFixed(3)),
-      missingBeats,
-      status,
-    });
-  }
-  return windows;
-}
 
 /**
  * Produce a structured rhythm analysis from envelope sources (full mix + confirmed stems).
@@ -429,7 +406,12 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
 
   const perSourceOnsets = usable.flatMap((source) => {
     const label = source.label === "main" ? "full_mix" : (source.label || "full_mix");
-    return detectOnsetEvents(source.envelope, source.frameSec, { source: label, sampleRate });
+    const events = detectOnsetEvents(source.envelope, source.frameSec, { source: label, sampleRate });
+    if (!source.fine || !(source.fineHopSec > 0)) return events;
+    return events.map((event) => {
+      const timeSec = Number(refineOnsetTime(event.timeSec, source.fine, source.fineHopSec).toFixed(6));
+      return { ...event, timeSec, sampleIndex: Math.max(0, Math.round(timeSec * sampleRate)) };
+    });
   });
   const consensusOnsets = buildConsensusOnsets(perSourceOnsets, { sampleRate });
   const candidates = estimateTempoCandidates(merged, frameSec, { minBpm: 55, maxBpm: 220, limit: options.limit ?? 8 });
@@ -456,14 +438,19 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
     };
   }
 
-  const selected = candidates[0];
-  const refined = refineTempoAndOffset(selected.bpm, consensusOnsets);
-  const finalBpm = refined.bpm;
-  const phaseOffsetSec = refined.offsetSec;
-  const refinedCandidates = candidates.map((c, idx) => (idx === 0 ? { ...c, bpm: finalBpm } : c));
+  const selected = preferDoubleTempo(candidates, consensusOnsets, 220) ?? candidates[0];
+  const coarse = refineTempoAndOffset(selected.bpm, consensusOnsets);
+  // Fine fit: the steadiest source anchors the grid; the others' consistent offset is feel.
+  const bySource = {};
+  for (const event of perSourceOnsets) (bySource[event.source] ??= []).push({ timeSec: event.timeSec, weight: event.strength });
+  const anchored = fitGridWithAnchor(bySource, coarse, Number(durationSec));
+  const finalBpm = Number((anchored ? anchored.fit.bpm : coarse.bpm).toFixed(6));
+  const phaseOffsetSec = Number((anchored ? anchored.fit.offsetSec : coarse.offsetSec).toFixed(6));
+  const anchorOnsets = anchored ? bySource[anchored.anchor] : consensusOnsets;
+  const refinedCandidates = candidates.map((c) => (c === selected ? { ...c, bpm: finalBpm, selected: true } : c));
   const beats = buildBeatGrid({ bpm: finalBpm, offsetSec: phaseOffsetSec, durationSec: Number(durationSec) });
   const legacyWindows = validateBeatWindows(beats, Number(durationSec));
-  const tenSecondWindows = validateOnsetWindows(beats, consensusOnsets, Number(durationSec), 10);
+  const tenSecondWindows = validateTimingWindows(beats, anchorOnsets, Number(durationSec), 60 / finalBpm, 10);
   const validMedians = tenSecondWindows.map((w) => w.medianDeviationMs).filter((v) => v !== null);
   const validSigned = tenSecondWindows.map((w) => w.signedMedianMs).filter((v) => v !== null);
   const overallMedianDeviationMs = median(validMedians);
@@ -482,12 +469,19 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
 
   return {
     schemaVersion: 2,
-    algorithmVersion: "onset-flux-consensus-v2",
+    algorithmVersion: "onset-anchor-fit-v3",
     sampleRate,
     durationSec: Number(durationSec),
     quality: { overall: qualityOverall, reason: qualityReason },
     tempo: { status: qualityOverall, bpm: finalBpm, selectedBpm: finalBpm, candidates: refinedCandidates },
     beatGrid: { status: qualityOverall, source: "onset_consensus_candidate", bpm: finalBpm, offsetSec: phaseOffsetSec, beats },
+    timing: {
+      anchor: anchored ? anchored.anchor : "consensus",
+      passP95Ms: TIMING_PASS_P95_MS,
+      passMaxMs: TIMING_PASS_MAX_MS,
+      sources: anchored ? anchored.sources : [],
+      anchorOnsets: anchorOnsets.slice(0, 20_000).map((o) => Number(o.timeSec.toFixed(6))),
+    },
     tempoMap,
     variableBeatGrid: variableBeatGridResult(tempoMap, phaseOffsetSec, Number(durationSec), sampleRate),
     windowValidation: { status: "not_implemented", windows: legacyWindows },

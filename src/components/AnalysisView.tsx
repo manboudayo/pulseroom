@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ManualRhythmOverrides, RhythmAnalysis, SongProject } from "../domain/music";
+import type { ManualRhythmOverrides, RhythmAnalysis, SongProject, VerificationWindow } from "../domain/music";
 import { statusLabel } from "../lib/lyrics";
 import { formatBpm, formatTime } from "../lib/rhythm";
 
@@ -88,11 +88,11 @@ export function AnalysisView({
             </div>
             <div>
               <span>ドリフト</span>
-              <strong>{effectiveRhythm.driftMs !== null ? `${effectiveRhythm.driftMs.toFixed(2)} ms` : "—"}</strong>
+              <strong>{effectiveRhythm.driftMs !== null ? `${formatSignedMs(effectiveRhythm.driftMs)} ms` : "—"}</strong>
             </div>
           </div>
           <p className="muted">
-            全体ミックスと確認済みステムから10ms単位のオンセットフラックスを抽出し、複数ソース合意で小数BPM候補と10秒窓偏差を計算します。自動stem分離・確定テンポマップは未実装のため、暫定結果を確認して必要なら下で手動補正してください。
+            全体ミックスと確認済みステムから音の立ち上がりを0.5ms刻みで測り、いちばん時刻が安定した音源（基準）に拍を合わせます。ほかの音源や区間が一定だけ前・後ろにいる分は「ノリ」として別に表示し、ズレの判定から除きます。自動stem分離・確定テンポマップは未実装のため、暫定結果を確認して必要なら下で手動補正してください。
           </p>
           <div className="progress-bar">
             <span style={{ width: raw.status === "analyzing" ? "58%" : raw.status === "queued" ? "14%" : "100%" }} />
@@ -275,6 +275,25 @@ export function AnalysisView({
           <button type="button" className={windowFilter === "review" ? "active" : ""} onClick={() => setWindowFilter("review")}>要確認</button>
           <button type="button" className={windowFilter === "pass" ? "active" : ""} onClick={() => setWindowFilter("pass")}>Pass</button>
         </div>
+        {effectiveRhythm.timing && effectiveRhythm.timing.sources.length > 0 && (
+          <div className="feel-panel">
+            <p className="hint">
+              拍の基準: <strong>{sourceLabel(effectiveRhythm.timing.anchor)}</strong>。合格は、ノリを除いたズレの95%が
+              {effectiveRhythm.timing.passP95Ms.toFixed(3)}ms以内、かつ最大{effectiveRhythm.timing.passMaxMs.toFixed(3)}ms以内。
+            </p>
+            <div className="feel-list">
+              {effectiveRhythm.timing.sources.map((source) => (
+                <div className="feel-row" key={source.label}>
+                  <strong>{sourceLabel(source.label)}{source.label === effectiveRhythm.timing?.anchor ? "（基準）" : ""}</strong>
+                  <span>
+                    ノリ {source.feelMs === null ? "—" : `${formatSignedMs(source.feelMs)} ms`} {feelText(source.feel)}
+                    {source.spreadMs !== null && ` · ばらつき ${source.spreadMs.toFixed(3)} ms`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="window-list">
           {filteredWindows.map((window) => (
             <div className="window-row" key={window.startSec}>
@@ -283,20 +302,63 @@ export function AnalysisView({
                 <small>– {formatTime(window.endSec)}</small>
               </div>
               <div className="window-bar">
-                <span className={window.status} style={{ width: `${Math.min(100, (window.p95DeviationMs ?? 0) * 6 + 6)}%` }} />
+                <span className={window.status} style={{ width: `${Math.min(100, (window.p95DeviationMs ?? 0) * 20 + 4)}%` }} />
               </div>
-              <div className={`window-status ${window.status}`}>
-                {window.medianDeviationMs !== null ? `${window.medianDeviationMs.toFixed(2)} ms` : "—"}
+              <div className={`window-status ${window.status}`} title={windowTitle(window)}>
+                {window.medianDeviationMs !== null ? `ズレ ${window.medianDeviationMs.toFixed(3)} ms` : "—"}
+                {window.p95DeviationMs !== null && window.maxDeviationMs !== null && (
+                  <small> 95% {window.p95DeviationMs.toFixed(3)} / 最大 {window.maxDeviationMs.toFixed(3)}</small>
+                )}
+                {window.shiftMs !== undefined && window.shiftMs !== null && (
+                  <small className="window-feel"> ノリ {formatSignedMs(window.shiftMs)} ms</small>
+                )}
               </div>
             </div>
           ))}
         </div>
         <div className="legend">
-          <span><i className="dot pass" /> pass ≤ 5ms</span>
+          <span><i className="dot pass" /> pass: 95% ≤ {(effectiveRhythm.timing?.passP95Ms ?? 2).toFixed(3)}ms・最大 ≤ {(effectiveRhythm.timing?.passMaxMs ?? 5).toFixed(3)}ms（ノリを除く）</span>
           <span><i className="dot review" /> review</span>
           <span><i className="dot insufficient" /> insufficient</span>
         </div>
       </section>
     </section>
   );
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  full_mix: "全体ミックス",
+  consensus: "全音源の合意",
+  drums: "ドラム",
+  bass: "ベース",
+  vocal: "ボーカル",
+  guitar: "ギター",
+  piano: "ピアノ",
+  synth: "シンセ",
+  strings: "ストリングス",
+  other: "その他",
+};
+
+function sourceLabel(label: string): string {
+  return SOURCE_LABELS[label] ?? label;
+}
+
+/** +12.000 / -3.250 / ±0.000 (ms, 3 decimals). */
+function formatSignedMs(value: number): string {
+  if (value === 0) return "±0.000";
+  return `${value > 0 ? "+" : "-"}${Math.abs(value).toFixed(3)}`;
+}
+
+function feelText(feel: string): string {
+  if (feel === "behind") return "（後のり）";
+  if (feel === "ahead") return "（前のり）";
+  if (feel === "on_beat") return "（ジャスト）";
+  return "";
+}
+
+function windowTitle(window: VerificationWindow): string {
+  const parts = [`一致した拍 ${window.matchedBeats ?? "—"} / ${window.beatCount ?? "—"}`];
+  if (window.rawMedianDeviationMs !== undefined && window.rawMedianDeviationMs !== null) parts.push(`ノリ込みのズレ中央値 ${window.rawMedianDeviationMs.toFixed(3)} ms`);
+  if (window.missingBeats > 0) parts.push(`音のない拍 ${window.missingBeats}`);
+  return parts.join(" · ");
 }

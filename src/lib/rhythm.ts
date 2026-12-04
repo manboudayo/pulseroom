@@ -9,11 +9,11 @@ import type {
   VerificationWindow,
 } from "../domain/music";
 import { secondsToSamples } from "../domain/music";
+import type { SourceFeel, TimingSummary } from "../domain/music";
+import { TIMING_PASS_MAX_MS, TIMING_PASS_P95_MS, validateTimingWindows } from "./timing-windows";
 
 const WINDOW_SEC = 10;
 const EVENT_MERGE_SEC = 0.08;
-const PASS_MS = 5;
-const REVIEW_MS = 20;
 
 function median(values: number[]): number | null {
   if (values.length === 0) return null;
@@ -22,13 +22,6 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 0
     ? ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
     : (sorted[mid] ?? 0);
-}
-
-function percentile(values: number[], p: number): number | null {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
-  return sorted[index] ?? null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -87,35 +80,35 @@ export function buildBeatGrid(
   return result;
 }
 
+/**
+ * Strict 10-second verification (feel removed, ms to 3 decimals). Uses the server's anchor
+ * onsets when available; otherwise the consensus of all detected events.
+ */
 export function verifyTenSecondWindows(
   durationSec: number,
   beatGrid: BeatMarker[],
   featureEvents: FeatureEvent[],
+  anchorOnsets?: number[] | null,
 ): VerificationWindow[] {
-  const consensus = consensusEvents(featureEvents);
-  const windows: VerificationWindow[] = [];
-  for (let start = 0; start < Math.max(durationSec, 0.001); start += WINDOW_SEC) {
-    const end = Math.min(durationSec, start + WINDOW_SEC);
-    const expected = beatGrid.filter((beat) => beat.timeSec >= start && beat.timeSec < end);
-    const observed = consensus.filter((event) => event.timeSec >= start && event.timeSec < end);
-    const deviations = expected.map((beat) => {
-      let nearest = Number.POSITIVE_INFINITY;
-      for (const event of observed) nearest = Math.min(nearest, Math.abs(event.timeSec - beat.timeSec) * 1000);
-      return nearest;
-    });
-    const matched = deviations.filter((value) => Number.isFinite(value));
-    const missingBeats = matched.filter((value) => value > REVIEW_MS).length;
-    const med = median(matched);
-    const p95 = percentile(matched, 0.95);
-    const max = matched.length ? Math.max(...matched) : null;
-    const status = expected.length === 0 || observed.length === 0
-      ? "insufficient"
-      : med !== null && (missingBeats > 0 || (max ?? 0) > REVIEW_MS)
-        ? "review"
-        : (p95 ?? 0) <= PASS_MS ? "pass" : "review";
-    windows.push({ startSec: start, endSec: end, eventCount: observed.length, medianDeviationMs: med, p95DeviationMs: p95, maxDeviationMs: max, missingBeats, status });
-  }
-  return windows;
+  const onsetTimes = anchorOnsets && anchorOnsets.length > 0 ? anchorOnsets : consensusEvents(featureEvents).map((event) => event.timeSec);
+  const periodSec = beatGrid.length >= 2 ? beatGrid[1].timeSec - beatGrid[0].timeSec : 0.5;
+  return validateTimingWindows(beatGrid, onsetTimes, durationSec, periodSec, WINDOW_SEC);
+}
+
+/** Server `timing` block → TimingSummary (null when absent or malformed). */
+export function parseTimingSummary(raw: unknown): TimingSummary | null {
+  if (!isRecord(raw) || typeof raw.anchor !== "string") return null;
+  const sources = Array.isArray(raw.sources)
+    ? raw.sources.filter((s): s is SourceFeel => isRecord(s) && typeof s.label === "string")
+    : [];
+  const anchorOnsets = Array.isArray(raw.anchorOnsets) ? raw.anchorOnsets.filter((t): t is number => typeof t === "number" && Number.isFinite(t)) : undefined;
+  return {
+    anchor: raw.anchor,
+    passP95Ms: typeof raw.passP95Ms === "number" ? raw.passP95Ms : TIMING_PASS_P95_MS,
+    passMaxMs: typeof raw.passMaxMs === "number" ? raw.passMaxMs : TIMING_PASS_MAX_MS,
+    sources,
+    anchorOnsets,
+  };
 }
 
 /**
@@ -181,6 +174,7 @@ export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, du
 
   // Server worker payload shape (schemaVersion 1 or 2)
   const tempoObj = isRecord(raw.tempo) ? raw.tempo : null;
+  const timing = parseTimingSummary(raw.timing);
   const serverBpm = typeof tempoObj?.bpm === "number" && Number.isFinite(tempoObj.bpm) && tempoObj.bpm > 0
     ? tempoObj.bpm
     : fallback.globalBpm;
@@ -196,7 +190,7 @@ export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, du
   const featureEvents = Array.isArray(raw.featureEvents) ? (raw.featureEvents as FeatureEvent[]) : [];
   const tenSecondWindows = Array.isArray(raw.tenSecondWindows) && raw.tenSecondWindows.length > 0
     ? (raw.tenSecondWindows as VerificationWindow[])
-    : verifyTenSecondWindows(durationSec, beatGrid, featureEvents);
+    : verifyTenSecondWindows(durationSec, beatGrid, featureEvents, timing?.anchorOnsets);
   const candidates = Array.isArray(tempoObj?.candidates) ? (tempoObj.candidates as TempoCandidate[]) : [];
   const overallMedian = typeof raw.overallMedianDeviationMs === "number"
     ? raw.overallMedianDeviationMs
@@ -226,6 +220,7 @@ export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, du
       : [{ timeSec: 0, sampleIndex: 0, bpm: serverBpm, confidence: candidates[0]?.score ?? 0.5, source: "consensus" }],
     beatGrid,
     variableBeatGrid: parseVariableBeatGrid(raw.variableBeatGrid, sampleRate, meter.numerator),
+    timing,
     featureEvents,
     windows: tenSecondWindows,
     overallMedianDeviationMs: overallMedian,
@@ -261,8 +256,9 @@ export function applyManualRhythmOverrides(
   const baseOffset = raw.phaseOffsetSec ?? 0;
   const effectiveOffsetSec = baseOffset + (overrides.beatOffsetMs || 0) / 1000;
   const beatGrid = buildBeatGrid(raw.durationSec, effectiveBpm, raw.sampleRate, effectiveMeter.numerator, effectiveOffsetSec);
-  const windows = raw.featureEvents.length > 0
-    ? verifyTenSecondWindows(raw.durationSec, beatGrid, raw.featureEvents)
+  const canReverify = raw.featureEvents.length > 0 || Boolean(raw.timing?.anchorOnsets?.length);
+  const windows = canReverify
+    ? verifyTenSecondWindows(raw.durationSec, beatGrid, raw.featureEvents, raw.timing?.anchorOnsets)
     : raw.windows;
   const medians = windows.flatMap((w) => (w.medianDeviationMs === null ? [] : [w.medianDeviationMs]));
 
@@ -274,8 +270,8 @@ export function applyManualRhythmOverrides(
     // A manual BPM / offset / meter means the user chose a constant grid.
     variableBeatGrid: null,
     windows,
-    overallMedianDeviationMs: raw.featureEvents.length > 0 ? median(medians) : raw.overallMedianDeviationMs,
-    overallMaxDeviationMs: raw.featureEvents.length > 0
+    overallMedianDeviationMs: canReverify ? median(medians) : raw.overallMedianDeviationMs,
+    overallMaxDeviationMs: canReverify
       ? windows.reduce<number | null>((max, w) => (w.maxDeviationMs === null ? max : Math.max(max ?? 0, w.maxDeviationMs)), null)
       : raw.overallMaxDeviationMs,
     phaseOffsetSec: effectiveOffsetSec,

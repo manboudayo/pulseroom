@@ -1,7 +1,7 @@
 // Tests the frontend look-ahead scheduler (src/lib/click-scheduler.ts) with Node's type stripping.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { firstBeatAtOrAfter, isDiscontinuous, planClicks } from "../../src/lib/click-scheduler.ts";
+import { firstBeatAtOrAfter, isDiscontinuous, planClicks, PositionEstimator, smoothContextTime } from "../../src/lib/click-scheduler.ts";
 
 const grid = (times, perBar = 4) => times.map((timeSec, i) => ({ timeSec, beatInBar: i % perBar }));
 const every = (step, until) => { const out = []; for (let t = 0; t < until - 1e-9; t += step) out.push(Number(t.toFixed(9))); return out; };
@@ -67,4 +67,30 @@ test("seek, loop jump and stall are discontinuities; normal playback is not", ()
   assert.equal(isDiscontinuous(prev, 30, 50.025, 1), true, "seek forward");
   assert.equal(isDiscontinuous(prev, 2, 50.025, 1), true, "loop back");
   assert.equal(isDiscontinuous(prev, 10, 50.5, 1), true, "stalled while buffering");
+});
+
+test("smoothContextTime interpolates from the output timestamp and falls back when unusable", () => {
+  assert.equal(smoothContextTime({ contextTime: 10, performanceTime: 5000 }, 5012.5, 99), 10.0125);
+  assert.equal(smoothContextTime({ contextTime: 0, performanceTime: 0 }, 5000, 3.2), 3.2, "timestamp not ready yet");
+  assert.equal(smoothContextTime(undefined, 5000, 3.2), 3.2);
+  assert.equal(smoothContextTime({ contextTime: NaN, performanceTime: 1 }, 5000, 3.2), 3.2);
+});
+
+test("PositionEstimator removes reading noise without lag", () => {
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const est = new PositionEstimator();
+  let worst = 0;
+  let sumSq = 0;
+  let n = 0;
+  for (let i = 0; i < 200; i += 1) {
+    const ctx = 100 + i * 0.025;
+    const truePos = 7 + (ctx - 100) * 1.25; // 1.25x playback
+    const estimate = est.update(truePos + rnd() * 0.0004, ctx, 1.25);
+    if (i >= 40) { const e = estimate - truePos; worst = Math.max(worst, Math.abs(e)); sumSq += e * e; n += 1; }
+  }
+  const rms = Math.sqrt(sumSq / n);
+  assert.ok(worst < 0.00015 && rms < 0.00006, `worst ${(worst * 1000).toFixed(3)} ms, rms ${(rms * 1000).toFixed(3)} ms with ±0.4 ms reading noise`);
+  est.reset();
+  assert.equal(est.update(42, 200, 1), 42, "after reset the first reading is used as is");
 });

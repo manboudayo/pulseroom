@@ -55,11 +55,38 @@ export interface VerificationWindow {
   startSec: number;
   endSec: number;
   eventCount: number;
+  /** Deviation after removing the window's consistent shift (feel). ms, 3 decimals. */
   medianDeviationMs: number | null;
   p95DeviationMs: number | null;
   maxDeviationMs: number | null;
   missingBeats: number;
   status: "pass" | "review" | "insufficient";
+  beatCount?: number;
+  matchedBeats?: number;
+  /** The window's consistent offset from the grid: + behind (後のり), - ahead (前のり). */
+  shiftMs?: number | null;
+  signedMedianMs?: number | null;
+  /** Deviation before removing the shift, for reference. */
+  rawMedianDeviationMs?: number | null;
+}
+
+/** One source's feel against the grid, measured by the server. */
+export interface SourceFeel {
+  label: string;
+  feelMs: number | null;
+  spreadMs: number | null;
+  matchedOnsets: number;
+  coverage: number;
+  feel: "ahead" | "behind" | "on_beat" | "unknown";
+}
+
+export interface TimingSummary {
+  /** Source whose onsets define the grid (steadiest timing). */
+  anchor: string;
+  passP95Ms: number;
+  passMaxMs: number;
+  sources: SourceFeel[];
+  anchorOnsets?: number[];
 }
 
 export interface RhythmAnalysis {
@@ -81,6 +108,7 @@ export interface RhythmAnalysis {
   candidates?: TempoCandidate[];
   sourceLabels?: string[];
   algorithmVersion?: string;
+  timing?: TimingSummary | null;
   /** Tempo-following click grid from a variable tempo map. A candidate: used only when the user turns it on. */
   variableBeatGrid?: BeatMarker[] | null;
 }

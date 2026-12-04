@@ -38,6 +38,13 @@ export function decodeAudioEnvelope(file, options = {}) {
   const maxBytes = Math.ceil(maxSeconds * sampleRate * 4);
   const maxSamples = Math.floor(maxSeconds * sampleRate);
   const timeoutMs = Math.max(1_000, Math.floor(numeric(options.timeoutMs, 120_000)));
+  // Optional fine energy series (sum of squares per `fineHopSamples`) used to place onsets
+  // with sub-millisecond precision. Stored in a growable Float32Array, not objects.
+  const fineHopSamples = Math.max(0, Math.floor(numeric(options.fineHopSamples, 0)));
+  let fine = fineHopSamples > 0 ? new Float32Array(Math.min(1 << 16, Math.ceil(maxSamples / fineHopSamples) + 1)) : null;
+  let fineCount = 0;
+  let fineSum = 0;
+  let fineFill = 0;
 
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath, ["-v", "error", "-i", file, "-f", "f32le", "-ac", "1", "-ar", String(sampleRate), "pipe:1"], { stdio: ["ignore", "pipe", "pipe"] });
@@ -76,6 +83,17 @@ export function decodeAudioEnvelope(file, options = {}) {
         peak = Math.max(peak, Math.abs(value));
         sampleCount += 1;
         frameCount += 1;
+        if (fine) {
+          fineSum += value * value;
+          fineFill += 1;
+          if (fineFill === fineHopSamples) {
+            if (fineCount === fine.length) { const grown = new Float32Array(fine.length * 2); grown.set(fine); fine = grown; }
+            fine[fineCount] = fineSum;
+            fineCount += 1;
+            fineSum = 0;
+            fineFill = 0;
+          }
+        }
         if (frameCount === frameSamples) {
           const startSample = sampleCount - frameSamples;
           envelope.push({ rms: Math.sqrt(sumSquares / frameSamples), peak, startSample, startSec: Number((startSample / sampleRate).toFixed(9)) });
@@ -103,7 +121,8 @@ export function decodeAudioEnvelope(file, options = {}) {
         finish(error);
         return;
       }
-      finish(null, { sampleRate, frameSamples, frameSec: frameSamples / sampleRate, sampleCount, durationSec: sampleCount / sampleRate, envelope });
+      const fineResult = fine ? { fine: fine.slice(0, fineCount), fineHopSec: fineHopSamples / sampleRate } : {};
+      finish(null, { sampleRate, frameSamples, frameSec: frameSamples / sampleRate, sampleCount, durationSec: sampleCount / sampleRate, envelope, ...fineResult });
     });
   });
 }
