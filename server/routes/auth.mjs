@@ -1,5 +1,4 @@
 import { badRequest, readJson, sendJson } from "../http.mjs";
-import { safeEqual } from "../auth.mjs";
 
 export function createAuthRoutes({ config, auth, store, storage }) {
   return async function handleAuthRoutes(request, response, url) {
@@ -21,10 +20,16 @@ export function createAuthRoutes({ config, auth, store, storage }) {
       try { body = await readJson(request, config.maxJsonBytes); } catch { badRequest(response, "JSON body is invalid"); return true; }
       const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
       const code = typeof body.code === "string" ? body.code : "";
-      const codeOk = config.devLoginCode.length > 0 && safeEqual(code, config.devLoginCode);
-      if (!config.allowedEmails.has(email) || !codeOk) { auth.recordLoginFailure(ip); sendJson(response, 401, { error: "invalid_login" }); return true; }
+      if (!auth.verifyLogin(email, code)) { auth.recordLoginFailure(ip); sendJson(response, 401, { error: "invalid_login" }); return true; }
       auth.clearLoginFailures(ip);
       sendJson(response, 200, { token: auth.createSession(email), email });
+      return true;
+    }
+    // Sliding session: the client calls this on startup to get a fresh 30-day token while the old one is still valid.
+    if (request.method === "POST" && url.pathname === "/api/auth/refresh") {
+      const session = auth.readSession(request);
+      if (!session) { sendJson(response, 401, { error: "unauthorized" }); return true; }
+      sendJson(response, 200, { token: auth.createSession(session.email), email: session.email });
       return true;
     }
     return false;
