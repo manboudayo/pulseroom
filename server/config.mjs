@@ -1,3 +1,4 @@
+// [役割] 環境変数を読んで設定にまとめる。本番で足りない設定があれば起動を止める
 import { join } from "node:path";
 
 const csv = (value) => String(value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
@@ -32,6 +33,8 @@ export function loadConfig(env = process.env) {
     port: Number(env.PORT ?? env.PULSEROOM_API_PORT ?? 8787),
     host: env.PULSEROOM_API_HOST ?? (authEnabled ? "0.0.0.0" : "127.0.0.1"),
     dataFile: env.PULSEROOM_DATA_FILE ?? join(process.cwd(), "server", "data", "pulseroom.json"),
+    // Built frontend (vite build). Served by routes/static.mjs when present.
+    staticDir: env.PULSEROOM_STATIC_DIR ?? join(process.cwd(), "dist"),
     databaseUrl: env.DATABASE_URL ?? "",
     manusApiUrl: (env.MANUS_API_URL ?? "").replace(/\/+$/, ""),
     manusApiKey: env.MANUS_API_KEY ?? "",

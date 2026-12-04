@@ -12,7 +12,7 @@
 
 ## 作業順
 
-1. `PULSEROOM_CLAUDE_HANDOFF.md`、`README.md`、`TODO.md`を読む。
+1. `docs/ARCHITECTURE.md`（構成とつなぎ目）、`PULSEROOM_CLAUDE_HANDOFF.md`、`README.md`、`TODO.md`を読む。新しいファイルの1行目には `// [役割] …` を書き、`node scripts/file-map.mjs` で `docs/FILE_MAP.md` を更新する。
 2. 変更範囲をPulseRoomリポジトリ内に限定する。
 3. 小さな変更単位で実装する。
 4. `./node_modules/.bin/tsc -b`、`node node_modules/vite/bin/vite.js build --config vite.config.ts`、`node --check server/index.mjs`を実行する。

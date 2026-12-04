@@ -1,3 +1,4 @@
+// [役割] サーバーとの同期（曲の作成・更新の送信、再読み込み時の復元）
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { ApiStatus } from "../domain/app-state";
 import type { SongProject } from "../domain/music";

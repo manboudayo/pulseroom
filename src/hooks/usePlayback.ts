@@ -1,3 +1,4 @@
+// [役割] 再生・カウントイン（プリロール）・クリック。クリックは AudioContext の時計で先読み予約する
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { RhythmAnalysis, Section } from "../domain/music";
 import { getSharedAudioContext } from "../lib/audio-context";

@@ -1,3 +1,4 @@
+// [役割] Vite の型定義（import.meta.env など）
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {

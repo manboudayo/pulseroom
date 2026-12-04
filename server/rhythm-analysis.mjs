@@ -1,3 +1,4 @@
+// [役割] リズム解析の本体（オンセット検出 → テンポ候補 → 拍グリッド → 10秒検証 → テンポ追従の拍）
 // Rhythm analysis primitives fed by PCM energy envelopes decoded from the full mix
 // and confirmed stems. Computes onset flux, cross-source consensus onsets,
 // fractional BPM candidates with parabolic lag refinement, phase alignment, and

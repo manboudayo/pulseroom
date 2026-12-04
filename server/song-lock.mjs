@@ -1,3 +1,4 @@
+// [役割] 1曲ごとの排他ロック（同時アップロード・YouTube取込・削除の衝突を防ぐ）
 // Per-song async mutex so concurrent uploads, YouTube imports and deletes
 // cannot race on per-song / total quota calculations or asset replacement.
 const chains = new Map();

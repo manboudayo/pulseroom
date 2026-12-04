@@ -1,3 +1,4 @@
+// [役割] ffmpeg で音源をデコードし、10msごとのエネルギー列と0.5msごとの細かいエネルギー列を作る
 import { spawn } from "node:child_process";
 
 function numeric(value, fallback) {

@@ -1,3 +1,4 @@
+// [役割] 中央値・パーセンタイルなど、解析で共通に使う統計の小道具
 // Small robust-statistics helpers shared by the analysis modules.
 
 export function median(values) {

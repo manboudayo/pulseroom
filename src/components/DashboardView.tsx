@@ -1,3 +1,4 @@
+// [役割] 画面: 曲ワークスペース（音源・資料のアップロード、YouTube取込、プレビュー）
 import { useState } from "react";
 import type { AppView } from "../domain/app-state";
 import type { RhythmAnalysis, SelectableStemPart, SongProject, TrackAsset } from "../domain/music";

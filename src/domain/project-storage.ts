@@ -1,3 +1,4 @@
+// [役割] 曲データをブラウザに保存・復元する（壊れたデータは安全な初期値に戻す）
 import type { AudioMetaSummary, ChordCandidates, ManualRhythmOverrides, RhythmAnalysis, SongProject, TrackAsset } from "./music";
 
 function isRecord(value: unknown): value is Record<string, unknown> {

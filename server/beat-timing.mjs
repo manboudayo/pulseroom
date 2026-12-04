@@ -1,3 +1,4 @@
+// [役割] サブms精度の拍合わせ（オンセット補正・ロバスト回帰・ノリの分離・厳格判定・テンポ変化の当てはめ）
 // Sub-millisecond beat timing: onset refinement, robust beat-grid fitting, and
 // separating "feel" (前のり / 後のり, a consistent offset) from timing error.
 //

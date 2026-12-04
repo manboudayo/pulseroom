@@ -1,3 +1,4 @@
+// [役割] 画面: 解析と10秒検証（ズレ・ノリの表示、BPM・オフセット・拍子の手動補正）
 import { useState } from "react";
 import type { ManualRhythmOverrides, RhythmAnalysis, SongProject, VerificationWindow } from "../domain/music";
 import { statusLabel } from "../lib/lyrics";

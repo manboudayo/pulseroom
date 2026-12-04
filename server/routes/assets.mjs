@@ -1,3 +1,4 @@
+// [役割] API: /api/songs/<id>/assets（アップロード・削除・署名URLの発行）。songs.mjs から呼ばれる
 import { randomUUID } from "node:crypto";
 import { ASSET_KINDS, STEM_PARTS } from "../config.mjs";
 import { badRequest, notFound, publicBase, safeFileName, sendJson } from "../http.mjs";

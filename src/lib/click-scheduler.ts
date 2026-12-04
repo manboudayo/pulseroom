@@ -1,3 +1,4 @@
+// [役割] クリック予約の計算（先読み範囲・時計の補間・再生位置の平滑化・カウントインの計画）
 // Look-ahead click scheduling: decide which beats to hand to the AudioContext ahead of time.
 // Pure functions with no imports so they can be unit-tested with plain `node --test`.
 // The hook (usePlayback) calls planClicks every ~25 ms and starts each returned click at

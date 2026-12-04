@@ -1,3 +1,4 @@
+// [役割] 音声の文字起こしから歌詞の各行のタイミング候補を作る（歌詞の文字は変えない）
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 

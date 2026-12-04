@@ -1,3 +1,4 @@
+// [役割] HTTPの共通処理（ヘッダー・JSON送信・本文の読み取り）。業務ロジックは持たない
 // HTTP helpers shared by all routes. No business logic here.
 
 function corsHeaders(config, request) {

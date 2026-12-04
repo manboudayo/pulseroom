@@ -1,3 +1,4 @@
+// [役割] 推定されたコード候補を、自分のコード一覧に採用する
 import type { ChordCandidate, FutureCodeEvent } from "../domain/music";
 
 const sameEvent = (code: FutureCodeEvent, chord: ChordCandidate) =>

@@ -1,3 +1,4 @@
+// [役割] API: /api/health ・ /api/auth/status ・ /api/auth/login ・ /api/auth/refresh
 import { badRequest, readJson, sendJson } from "../http.mjs";
 
 export function createAuthRoutes({ config, auth, store, storage }) {

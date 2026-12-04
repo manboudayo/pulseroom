@@ -1,3 +1,4 @@
+// [役割] アプリ全体で1つの AudioContext を共有する
 type AudioContextRef = { current: AudioContext | null };
 
 /**

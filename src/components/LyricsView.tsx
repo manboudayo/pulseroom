@@ -1,3 +1,4 @@
+// [役割] 画面: 歌詞・セクション・コード（タイミング編集、自動推定、コード候補の採用）
 import { useState } from "react";
 import type { ChordCandidate, SongProject } from "../domain/music";
 import { isAdopted } from "../lib/chord-candidates";

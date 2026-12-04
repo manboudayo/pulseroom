@@ -1,3 +1,4 @@
+// [役割] テンポが変わる大まかな区間を見つける（細かい位置は beat-timing.mjs が決め直す）
 /**
  * Tempo Map Estimator
  *

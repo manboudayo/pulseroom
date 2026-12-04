@@ -1,3 +1,4 @@
+// [役割] API: /api/files/<署名トークン>（署名付きURLでの音源・画像の配信。ログイン不要、トークンが鍵）
 // Signed-URL file delivery. Authorization is the HMAC token itself, so <audio>/<img> need no Bearer header.
 import { INLINE_MIME } from "../config.mjs";
 import { notFound, safeFileName, sendJson } from "../http.mjs";

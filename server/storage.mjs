@@ -1,3 +1,4 @@
+// [役割] 音源ファイルの保存先を選ぶ（MANUS_API_URL/KEY あり → Manus Private Storage、なし → ローカルディスク）
 // Storage abstraction: Manus Private Object Storage (private/*) when runtime credentials exist,
 // falling back to atomic local-disk private storage in local development and unit tests.
 import { randomUUID } from "node:crypto";

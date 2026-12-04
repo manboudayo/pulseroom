@@ -1,3 +1,4 @@
+// [役割] マイクの入力レベル表示
 import { useEffect, useRef, useState } from "react";
 import { getSharedAudioContext } from "../lib/audio-context";
 

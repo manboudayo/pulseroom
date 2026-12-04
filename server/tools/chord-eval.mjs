@@ -1,3 +1,4 @@
+// [役割] 開発用コマンド：コード推定の正解率を測る（node server/tools/chord-eval.mjs 音源 正解.json）
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";

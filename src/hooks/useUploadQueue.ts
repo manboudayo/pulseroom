@@ -1,3 +1,4 @@
+// [役割] アップロードの順番待ち（曲がサーバーにできてから送る）
 import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { ApiStatus } from "../domain/app-state";
 import type { AssetKind, SelectableStemPart, SongProject } from "../domain/music";

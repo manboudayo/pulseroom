@@ -1,3 +1,4 @@
+// [役割] 縦表示・横表示の判定と切り替え
 import { useEffect, useState } from "react";
 
 export type DeviceProfile = "phone" | "tablet" | "desktop";
