@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { RhythmAnalysis, Section } from "../domain/music";
 import { getSharedAudioContext } from "../lib/audio-context";
-import { isDiscontinuous, planClicks } from "../lib/click-scheduler";
+import { isDiscontinuous, planClicks, PositionEstimator, smoothContextTime } from "../lib/click-scheduler";
 
 /** Scheduler tick and look-ahead window (context seconds). Short, so seeks and grid changes apply quickly. */
 const SCHEDULER_TICK_MS = 25;
@@ -128,26 +128,37 @@ export function usePlayback(options: Options) {
     let scheduled = new Set<number>();
     let pending: { node: OscillatorNode; at: number }[] = [];
     let previous: { positionSec: number; contextNow: number } | null = null;
-    const cancelPending = () => {
-      const now = context.currentTime;
-      for (const item of pending) if (item.at > now) { try { item.node.stop(0); } catch { /* already stopped */ } }
+    const estimator = new PositionEstimator();
+    // Clicks are scheduled on the output timeline (smoothContextTime), so "not heard yet"
+    // is judged against that timeline too, not against context.currentTime.
+    const cancelPending = (outputNow: number) => {
+      for (const item of pending) if (item.at > outputNow) { try { item.node.stop(0); } catch { /* already stopped */ } }
       pending = [];
     };
+    const outputNow = () => smoothContextTime(context.getOutputTimestamp?.(), performance.now(), context.currentTime);
     const tick = () => {
       const element = audioUrl ? audioRef.current : null;
       // While paused or seeking the position is not advancing: drop everything not yet heard,
       // so a click planned for the old position never sounds after a seek or pause.
-      if (element && (element.paused || element.seeking)) {
-        if (previous) { cancelPending(); scheduled = new Set(); previous = null; }
+      if (element && (element.paused || element.seeking || element.readyState < 3)) {
+        if (previous) { cancelPending(outputNow()); scheduled = new Set(); previous = null; estimator.reset(); }
         return;
       }
-      const positionSec = element ? element.currentTime : currentTimeRef.current;
-      const contextNow = context.currentTime;
-      if (isDiscontinuous(previous, positionSec, contextNow, tempoMultiplier)) {
-        cancelPending();
+      // Read both clocks at the same moment; the context clock is interpolated (see smoothContextTime).
+      const readingSec = element ? element.currentTime : currentTimeRef.current;
+      const contextNow = outputNow();
+      // Plan only once two consecutive readings agree with the clocks: right after play()
+      // or a seek the position can sit still for a few ticks, and clicks planned from a
+      // frozen position would pile up on the same beat.
+      const steady = previous !== null && !isDiscontinuous(previous, readingSec, contextNow, tempoMultiplier);
+      if (!steady) {
+        if (previous) cancelPending(contextNow);
         scheduled = new Set();
+        estimator.reset();
       }
-      previous = { positionSec, contextNow };
+      previous = { positionSec: readingSec, contextNow };
+      if (!steady) return;
+      const positionSec = estimator.update(readingSec, contextNow, tempoMultiplier);
       pending = pending.filter((item) => item.at > contextNow - 0.1);
       for (const click of planClicks(beats, { positionSec, contextNow, rate: tempoMultiplier, lookaheadSec: LOOKAHEAD_SEC, scheduled })) {
         pending.push({ node: scheduleClickTone(context, click.accent, click.contextTime), at: click.contextTime });
@@ -157,7 +168,7 @@ export function usePlayback(options: Options) {
     const timer = window.setInterval(tick, SCHEDULER_TICK_MS);
     return () => {
       window.clearInterval(timer);
-      cancelPending();
+      cancelPending(outputNow());
     };
   }, [isPlayingDemo, countInActive, clickEnabled, clickVolume, rhythm.beatGrid, tempoMultiplier, audioUrl]);
 

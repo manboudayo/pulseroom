@@ -761,7 +761,7 @@ textarea.lyrics-input {
 
 .window-row {
   display: grid;
-  grid-template-columns: 112px 1fr 78px;
+  grid-template-columns: 112px 1fr minmax(190px, auto);
   align-items: center;
   gap: 10px;
   font-size: 0.83rem;
@@ -801,6 +801,41 @@ textarea.lyrics-input {
 .window-status {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.window-status small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.feel-panel {
+  margin: 10px 0 14px;
+}
+
+.feel-list {
+  display: grid;
+  gap: 6px;
+}
+
+.feel-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.feel-row strong {
+  white-space: nowrap;
+}
+
+.feel-row span {
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 
 .window-status.pass {

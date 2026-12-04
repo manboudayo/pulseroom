@@ -103,8 +103,8 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
       const fineRhythmSources = [];
       for (const target of targets) {
         const localPath = await resolveLocalPath(target.asset.storageKey);
-        const decoded = await decodeAudioEnvelope(localPath, { ffmpegPath, sampleRate: 48_000, frameSamples: 480, maxSeconds: 15 * 60 });
-        fineRhythmSources.push({ label: target.label, envelope: decoded.envelope, frameSec: decoded.frameSec });
+        const decoded = await decodeAudioEnvelope(localPath, { ffmpegPath, sampleRate: 48_000, frameSamples: 480, fineHopSamples: 24, maxSeconds: 15 * 60 });
+        fineRhythmSources.push({ label: target.label, envelope: decoded.envelope, frameSec: decoded.frameSec, fine: decoded.fine, fineHopSec: decoded.fineHopSec });
         const coarse = downsampleEnvelope(decoded.envelope, 10);
         featureSources[target.label] = {
           assetId: target.asset.id,
