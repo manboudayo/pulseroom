@@ -1,0 +1,76 @@
+// Pure helpers that fold server song / job payloads into the local SongProject.
+// Kept free of React so the merge rules can be read (and tested) in one place.
+import type { SongProject, StemAsset, TrackAsset } from "../domain/music";
+import type { ServerJob, ServerSongRecord } from "./api";
+import { jobStatusToRhythmStatus, normalizeServerRhythm } from "./rhythm";
+
+export type RestoredUrls = {
+  mainAudioId: string | undefined;
+  mainSignedUrl: string | null;
+  stemUrls: Record<string, string>;
+  previewUrls: Record<string, string>;
+};
+
+const positiveOr = (value: unknown, fallback: number) => (typeof value === "number" && value > 0 ? value : fallback);
+
+/** Merge a song restored from the server (after reload) into the current project. */
+export function mergeRestoredSong(current: SongProject, serverSong: ServerSongRecord, urls: RestoredUrls): SongProject {
+  const serverAssets = Array.isArray(serverSong.assets) ? serverSong.assets : [];
+  const serverStems = Array.isArray(serverSong.stems) ? serverSong.stems : [];
+  const durationSec = positiveOr(serverSong.durationSec, current.durationSec);
+  const assets: TrackAsset[] = serverAssets.length > 0
+    ? serverAssets.map((asset) => ({
+        ...asset,
+        localUrl: asset.id === urls.mainAudioId ? (urls.mainSignedUrl ?? undefined) : urls.previewUrls[asset.id],
+      }))
+    : current.assets;
+  const stems: StemAsset[] = serverStems.length > 0
+    ? serverStems.map((stem) => ({ ...stem, localUrl: urls.stemUrls[stem.part] }))
+    : current.stems;
+  return {
+    ...current,
+    durationSec,
+    sourceAssetId: urls.mainAudioId ?? current.sourceAssetId,
+    assets,
+    stems,
+    rhythm: serverSong.rhythm ? normalizeServerRhythm(serverSong.rhythm, current.rhythm, durationSec) : current.rhythm,
+    audioMeta: serverSong.audioMeta ?? current.audioMeta ?? null,
+    manualRhythmOverrides: serverSong.manualRhythmOverrides ?? current.manualRhythmOverrides ?? null,
+    analysisJobId: serverSong.analysisJobId ?? current.analysisJobId,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export type JobSnapshot = ServerJob | null | undefined;
+
+/** Reflect a polled analysis job's status in the rhythm note/status. */
+export function applyJobStatus(current: SongProject, job: JobSnapshot): SongProject {
+  const status = job?.status;
+  const rhythmStatus = jobStatusToRhythmStatus(status);
+  return {
+    ...current,
+    rhythm: rhythmStatus
+      ? {
+          ...current.rhythm,
+          status: rhythmStatus,
+          note:
+            status === "failed"
+              ? `解析に失敗しました: ${job?.error ?? "unknown_error"}`
+              : `API解析ジョブ ${job?.progress ?? 0}% (${job?.stage ?? status ?? ""})`,
+        }
+      : current.rhythm,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/** Take the analysis results from the song once its job has succeeded. */
+export function applyAnalyzedSong(current: SongProject, song: ServerSongRecord): SongProject {
+  const durationSec = positiveOr(song.durationSec, current.durationSec);
+  return {
+    ...current,
+    durationSec,
+    audioMeta: song.audioMeta ?? current.audioMeta ?? null,
+    rhythm: song.rhythm ? normalizeServerRhythm(song.rhythm, current.rhythm, durationSec) : current.rhythm,
+    updatedAt: new Date().toISOString(),
+  };
+}
