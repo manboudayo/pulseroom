@@ -379,6 +379,8 @@ const SOURCE_LABELS: Record<string, string> = {
   synth: "シンセ",
   strings: "ストリングス",
   other: "その他",
+  band_high: "高音域（ハイハット・シンバル）",
+  band_low: "低音域（キック・ベース）",
 };
 
 function sourceLabel(label: string): string {
