@@ -1,6 +1,6 @@
 // [役割] パルス列とアクセントから小節の区切りと拍子の時間表を推定する
 const DEFAULT_LENGTHS = Object.freeze({
-  8: [2, 4, 5, 6, 7, 8, 9, 10, 12],
+  8: [2, 4, 5, 6, 7, 8, 9, 10, 12, 14],
   4: [2, 3, 4, 5, 6, 7],
 });
 const DEFAULT_PRIORS = Object.freeze({
@@ -14,6 +14,7 @@ const DEFAULT_PRIORS = Object.freeze({
     10: 0.5,
     12: 0.4,
     9: 0.6,
+    14: 0.5,
   }),
   4: Object.freeze({
     4: 0,
@@ -77,7 +78,9 @@ function normalizeOptions(options) {
   }
   const beatParity = source.beatParity === 0 || source.beatParity === 1 ? source.beatParity : null;
   const offbeatPenalty = isFiniteNumber(source.offbeatPenalty) ? Math.max(0, source.offbeatPenalty) : 0;
+  const repeatWeight = isFiniteNumber(source.repeatWeight) ? Math.max(0, source.repeatWeight) : 0;
   return {
+    repeatWeight,
     beatParity,
     offbeatPenalty,
     pulseUnit,
@@ -141,8 +144,34 @@ function getBarPenalty(pulses, startIndex, length, options) {
   return (
     options.accentWeight * (headAccent - options.threshold) -
     (truncated ? 0 : (options.lengthPrior.get(length) ?? 0)) -
-    options.accentWeight * 0.6 * Math.max(0, insideMax - options.threshold)
+    options.accentWeight * 0.6 * Math.max(0, insideMax - options.threshold) +
+    (options.repeatWeight > 0 ? options.repeatWeight * periodSimilarity(pulses, startIndex, length) : 0)
   );
+}
+
+/** Pulses compared when asking "does the music repeat every `length` pulses here?" */
+const REPEAT_WINDOW = 16;
+
+/**
+ * Correlation (−1..1) between the accents starting at `startIndex` and those one bar earlier.
+ * A riff repeats with the bar length, so this tells a 7/4 riff (repeats every 14 eighths, with
+ * strong accents inside the bar) from a string of short bars cut at each strong accent.
+ * The window has a fixed size, so short and long bars are judged on the same amount of music.
+ */
+export function periodSimilarity(pulses, startIndex, length) {
+  // Near the end of the song the window shrinks (but never below half), so the last bars count too.
+  const window = Math.min(REPEAT_WINDOW, pulses.length - startIndex);
+  if (startIndex - length < 0 || window < REPEAT_WINDOW / 2) return 0;
+  let sa = 0, sb = 0;
+  for (let k = 0; k < window; k += 1) { sa += pulses[startIndex + k].accent; sb += pulses[startIndex - length + k].accent; }
+  const ma = sa / window, mb = sb / window;
+  let cov = 0, va = 0, vb = 0;
+  for (let k = 0; k < window; k += 1) {
+    const a = pulses[startIndex + k].accent - ma;
+    const b = pulses[startIndex - length + k].accent - mb;
+    cov += a * b; va += a * a; vb += b * b;
+  }
+  return va > 1e-9 && vb > 1e-9 ? cov / Math.sqrt(va * vb) : 0;
 }
 
 /** Otsu threshold of values in 0..1 (64 bins): the split with the largest between-class variance. */

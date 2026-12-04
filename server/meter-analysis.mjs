@@ -124,6 +124,8 @@ export function meterSegments(bars) {
 }
 
 const OFFBEAT_PENALTY = Number(process.env.PULSEROOM_OFFBEAT_PENALTY ?? 1.0);
+// How much "the accents repeat one bar later" counts (see periodSimilarity in meter-map.mjs).
+const REPEAT_WEIGHT = Number(process.env.PULSEROOM_REPEAT_WEIGHT ?? 0.75);
 
 /** The eighth-pulse parity (0 or 1) where most of the song's bar lines fall, weighted by bar length. */
 export function downbeatParity(bars) {
@@ -174,7 +176,7 @@ export function analyzeMeterAndTempo(pcm, sampleRate, rhythm, durationSec) {
   // Pass 1 finds where most bars start (which eighth parity carries the downbeats);
   // pass 2 charges bars that start on the other parity, so a stray 5/8 cannot shift the rest.
   const firstPass = estimateMeterMap(accentPulses, { pulseUnit: 8 });
-  const meter = estimateMeterMap(accentPulses, { pulseUnit: 8, beatParity: downbeatParity(firstPass.bars), offbeatPenalty: OFFBEAT_PENALTY });
+  const meter = estimateMeterMap(accentPulses, { pulseUnit: 8, beatParity: downbeatParity(firstPass.bars), offbeatPenalty: OFFBEAT_PENALTY, repeatWeight: REPEAT_WEIGHT });
   meter.bars = joinHalfBars(meter.bars);
   const bars = meter.bars.map((b) => {
     const { numerator, denominator } = barMeter(b.length, (p) => accents[b.startIndex + p]?.onset ?? 0);
