@@ -296,3 +296,22 @@ test("offbeatPenalty keeps downbeats on the beat parity but allows a 7/8 pair", 
   const lone = estimateMeterMap(shifted, { pulseUnit: 8, beatParity: 0, offbeatPenalty: 1 });
   assert.deepEqual(lone.bars.map((b) => b.length), lengths);
 });
+
+test("periodSimilarity: a riff repeating every 14 eighths correlates at 14, not at 8", async () => {
+  const { periodSimilarity } = await import("../meter-map.mjs");
+  // a 7-beat riff (14 eighths) with strong hits inside the bar: positions 0, 2, 5, 11
+  const riff = [1, 0.1, 0.8, 0.1, 0.1, 0.7, 0.1, 0.2, 0.1, 0.1, 0.1, 0.75, 0.1, 0.2];
+  const pulses = Array.from({ length: 14 * 6 }, (_, i) => ({ timeSec: i * 0.185, accent: riff[i % 14] }));
+  assert.ok(periodSimilarity(pulses, 28, 14) > 0.99);
+  assert.ok(periodSimilarity(pulses, 28, 8) < 0.5);
+  assert.equal(periodSimilarity(pulses, 4, 14), 0, "no earlier bar to compare with");
+});
+
+test("repeatWeight keeps a 7-beat riff in 14-eighth bars instead of cutting at each strong hit", () => {
+  const riff = [1, 0.1, 0.8, 0.1, 0.1, 0.7, 0.1, 0.2, 0.1, 0.1, 0.1, 0.75, 0.1, 0.2];
+  const pulses = Array.from({ length: 14 * 8 }, (_, i) => ({ timeSec: i * 0.185, accent: riff[i % 14] }));
+  const withRepeat = estimateMeterMap(pulses, { pulseUnit: 8, repeatWeight: 0.75 });
+  // every bar line falls on a riff start (a 7/8 pair or one 14-eighth span — both repeat every 14)
+  const heads = new Set(withRepeat.bars.map((b) => b.startIndex % 14));
+  assert.ok([...heads].every((h) => h === 0 || h === 7), JSON.stringify(withRepeat.bars.map((b) => [b.startIndex, b.length])));
+});
