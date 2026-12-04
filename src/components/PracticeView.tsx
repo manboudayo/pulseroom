@@ -40,6 +40,9 @@ interface PracticeViewProps {
   onSetSettingsOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   onSetPracticeMode: (mode: "lyrics" | "code" | "both") => void;
   onToggleClick: () => void;
+  tempoFollowAvailable: boolean;
+  followTempo: boolean;
+  onToggleFollowTempo: () => void;
   onSetClickVolume: (v: number) => void;
   onSetCountInBeats: (beats: 0 | 4 | 8) => void;
   onSetDemoMeter: (num: 3 | 4 | 6, den: 4 | 8) => void;
@@ -95,6 +98,9 @@ export function PracticeView({
   onSetSettingsOpen,
   onSetPracticeMode,
   onToggleClick,
+  tempoFollowAvailable,
+  followTempo,
+  onToggleFollowTempo,
   onSetClickVolume,
   onSetCountInBeats,
   onSetDemoMeter,
@@ -353,6 +359,15 @@ export function PracticeView({
             <button className={`big-click ${clickEnabled ? "active" : ""}`} onClick={onToggleClick}>
               ♩ クリック {clickEnabled ? "ON" : "OFF"}
             </button>
+            {tempoFollowAvailable && (
+              <button
+                className={`big-click follow-tempo ${followTempo ? "active" : ""}`}
+                onClick={onToggleFollowTempo}
+                title="解析で見つかったテンポ変化（候補）にクリックを合わせます"
+              >
+                テンポ追従 {followTempo ? "ON" : "OFF"}
+              </button>
+            )}
           </div>
 
           <div className="practice-secondary-actions">

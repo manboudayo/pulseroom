@@ -143,6 +143,24 @@ function parseServerTempoSegments(value: unknown, sampleRate: number): TempoPoin
   return points.sort((a, b) => a.timeSec - b.timeSec);
 }
 
+/** Server `variableBeatGrid: { status, beats }` → BeatMarker[]; bars are counted with the client meter. */
+export function parseVariableBeatGrid(raw: unknown, sampleRate: number, beatsPerBar: number): BeatMarker[] | null {
+  if (!isRecord(raw) || !Array.isArray(raw.beats)) return null;
+  const perBar = Math.max(1, Math.floor(beatsPerBar));
+  const beats = raw.beats.filter(
+    (beat): beat is { timeSec: number; confidence?: unknown } =>
+      isRecord(beat) && typeof beat.timeSec === "number" && Number.isFinite(beat.timeSec),
+  );
+  if (beats.length < 2) return null;
+  return beats.map((beat, index) => ({
+    timeSec: beat.timeSec,
+    sampleIndex: Math.round(beat.timeSec * sampleRate),
+    beatInBar: index % perBar,
+    bar: Math.floor(index / perBar),
+    confidence: typeof beat.confidence === "number" ? beat.confidence : 0.5,
+  }));
+}
+
 export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, durationOverride?: number): RhythmAnalysis {
   if (!isRecord(raw)) return fallback;
 
@@ -194,7 +212,7 @@ export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, du
   const tempoMapObj = isRecord(raw.tempoMap) ? raw.tempoMap : null;
   const serverTempoPoints = parseServerTempoSegments(tempoMapObj?.segments, sampleRate);
   const tempoChangeNote = tempoMapObj?.isVariable === true && serverTempoPoints.length >= 2
-    ? ` テンポ変化の候補あり（${serverTempoPoints.map((p) => `${formatTime(p.timeSec)}〜 ${formatBpm(p.bpm)}`).join(" → ")} BPM）。クリックは一定テンポのままなので、区間ごとに確認してください。`
+    ? ` テンポ変化の候補あり（${serverTempoPoints.map((p) => `${formatTime(p.timeSec)}〜 ${formatBpm(p.bpm)}`).join(" → ")} BPM）。練習プレイヤーの「テンポ追従」をONにすると、クリックがこの変化に合わせます（候補なので区間ごとに確認してください）。`
     : "";
 
   return {
@@ -207,6 +225,7 @@ export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, du
       ? serverTempoPoints
       : [{ timeSec: 0, sampleIndex: 0, bpm: serverBpm, confidence: candidates[0]?.score ?? 0.5, source: "consensus" }],
     beatGrid,
+    variableBeatGrid: parseVariableBeatGrid(raw.variableBeatGrid, sampleRate, meter.numerator),
     featureEvents,
     windows: tenSecondWindows,
     overallMedianDeviationMs: overallMedian,
@@ -252,6 +271,8 @@ export function applyManualRhythmOverrides(
     globalBpm: effectiveBpm,
     meter: effectiveMeter,
     beatGrid,
+    // A manual BPM / offset / meter means the user chose a constant grid.
+    variableBeatGrid: null,
     windows,
     overallMedianDeviationMs: raw.featureEvents.length > 0 ? median(medians) : raw.overallMedianDeviationMs,
     overallMaxDeviationMs: raw.featureEvents.length > 0
