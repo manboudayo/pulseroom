@@ -4,7 +4,7 @@
 // 10-second verification windows without falsely claiming final certainty when
 // frame resolution or evidence is insufficient.
 import { buildVariableBeatGrid } from "./variable-beat-grid.mjs";
-import { fitGridWithAnchor, MATCH_FRACTION, refineOnsetTime, TIMING_PASS_MAX_MS, TIMING_PASS_P95_MS, validateTimingWindows } from "./beat-timing.mjs";
+import { fitGridWithAnchor, fitVariableGrid, MATCH_FRACTION, refineOnsetTime, TIMING_PASS_MAX_MS, TIMING_PASS_P95_MS, validateTimingWindows } from "./beat-timing.mjs";
 import { median, percentile } from "./stats.mjs";
 import { buildTempoMap } from "./tempo-map.mjs";
 
@@ -465,7 +465,12 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
     : hasFineResolution
       ? "provisional_onset_consensus_requires_user_review"
       : "coarse_envelope_resolution_requires_user_review";
-  const tempoMap = tempoMapResult(consensusOnsets, finalBpm, Number(durationSec), selected.score, qualityOverall);
+  const coarseTempoMap = tempoMapResult(consensusOnsets, finalBpm, Number(durationSec), selected.score, qualityOverall);
+  const variableBeatGrid = variableBeatGridResult(coarseTempoMap, phaseOffsetSec, Number(durationSec), sampleRate, anchorOnsets);
+  // When the piecewise fit succeeded, show its change points and tempos (the coarse ones can be off by ~1 s).
+  const tempoMap = variableBeatGrid?.segments
+    ? { ...coarseTempoMap, segments: variableBeatGrid.segments, coarseSegments: coarseTempoMap.segments }
+    : coarseTempoMap;
 
   return {
     schemaVersion: 2,
@@ -483,7 +488,7 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
       anchorOnsets: anchorOnsets.slice(0, 20_000).map((o) => Number(o.timeSec.toFixed(6))),
     },
     tempoMap,
-    variableBeatGrid: variableBeatGridResult(tempoMap, phaseOffsetSec, Number(durationSec), sampleRate),
+    variableBeatGrid,
     windowValidation: { status: "not_implemented", windows: legacyWindows },
     featureEvents: perSourceOnsets.slice(0, 2000),
     consensusOnsets: consensusOnsets.slice(0, 1000),
@@ -525,13 +530,19 @@ function tempoMapResult(consensusOnsets, finalBpm, durationSec, score, qualityOv
  * Tempo-following beat grid, offered only when the tempo map found tempo changes.
  * Always a candidate: the click uses it only after the user turns "follow tempo" on.
  */
-function variableBeatGridResult(tempoMap, firstBeatSec, durationSec, sampleRate) {
+function variableBeatGridResult(tempoMap, firstBeatSec, durationSec, sampleRate, anchorOnsets) {
   if (!tempoMap?.isVariable) return null;
-  const beats = buildVariableBeatGrid({ segments: tempoMap.segments, firstBeatSec, durationSec, sampleRate });
+  // Preferred: each tempo piece refitted to the anchor's onsets, change points moved to
+  // where the onsets say the tempo changed. Fallback: the coarse tempo map as given.
+  const fitted = fitVariableGrid(anchorOnsets, tempoMap.segments, durationSec);
+  const beats = fitted
+    ? fitted.beats.map((beat) => ({ ...beat, sampleIndex: Math.round(beat.timeSec * sampleRate) }))
+    : buildVariableBeatGrid({ segments: tempoMap.segments, firstBeatSec, durationSec, sampleRate });
   if (beats.length < 2) return null;
   return {
     status: "candidate",
-    source: "tempo_map_candidate",
+    source: fitted ? "anchor_piecewise_fit" : "tempo_map_candidate",
+    segments: fitted ? fitted.segments.map((seg) => ({ startSec: Number(seg.startSec.toFixed(6)), endSec: Number(seg.endSec.toFixed(6)), bpm: Number(seg.bpm.toFixed(6)), confidence: seg.confidence })) : null,
     beats: beats.map((beat) => ({ timeSec: Number(beat.timeSec.toFixed(6)), sampleIndex: beat.sampleIndex, bpm: beat.bpm, confidence: beat.confidence })),
   };
 }

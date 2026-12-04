@@ -1,7 +1,7 @@
 // Tests the frontend look-ahead scheduler (src/lib/click-scheduler.ts) with Node's type stripping.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { firstBeatAtOrAfter, isDiscontinuous, planClicks, PositionEstimator, smoothContextTime } from "../../src/lib/click-scheduler.ts";
+import { beatIntervalAt, firstBeatAtOrAfter, isDiscontinuous, planClicks, planCountIn, PositionEstimator, smoothContextTime } from "../../src/lib/click-scheduler.ts";
 
 const grid = (times, perBar = 4) => times.map((timeSec, i) => ({ timeSec, beatInBar: i % perBar }));
 const every = (step, until) => { const out = []; for (let t = 0; t < until - 1e-9; t += step) out.push(Number(t.toFixed(9))); return out; };
@@ -93,4 +93,39 @@ test("PositionEstimator removes reading noise without lag", () => {
   assert.ok(worst < 0.00015 && rms < 0.00006, `worst ${(worst * 1000).toFixed(3)} ms, rms ${(rms * 1000).toFixed(3)} ms with ±0.4 ms reading noise`);
   est.reset();
   assert.equal(est.update(42, 200, 1), 42, "after reset the first reading is used as is");
+});
+
+test("count-in flows into the song: next beat lands one interval after the last click", () => {
+  const beats = grid(every(0.5, 30).map((t) => t + 0.25));
+  const plan = planCountIn({ beats, positionSec: 10.1, rate: 1, count: 4, now: 100, fallbackIntervalSec: 0.5, beatsPerBar: 4 });
+  assert.deepEqual(plan.clicks.map((c) => +(c.at - 100).toFixed(9)), [0.1, 0.6, 1.1, 1.6]);
+  assert.equal(plan.firstBeat.index, 20); // 10.25 s
+  assert.ok(Math.abs(plan.firstBeat.at - plan.clicks[3].at - 0.5) < 1e-9);
+  // the song must be at 10.1 s exactly 0.15 s before its beat at 10.25 s
+  assert.ok(Math.abs(plan.firstBeat.at - plan.playAt - 0.15) < 1e-9);
+});
+
+test("count-in accents follow the bar position of the beats they stand in for", () => {
+  const beats = grid(every(0.5, 20), 4); // beatInBar = index % 4
+  // next beat is index 6 (beatInBar 2): count-in stands in for indexes 2,3,4,5 → accent on 4
+  const plan = planCountIn({ beats, positionSec: 2.9, rate: 1, count: 4, now: 0, fallbackIntervalSec: 0.5, beatsPerBar: 4 });
+  assert.deepEqual(plan.clicks.map((c) => c.accent), [false, false, true, false]);
+  assert.equal(plan.firstBeat.accent, false);
+});
+
+test("count-in honours playback rate and uses the local interval of a tempo-following grid", () => {
+  const beats = grid([0, 0.6, 1.2, 1.8, 2.2286, 2.6571, 3.0857]);
+  const plan = planCountIn({ beats, positionSec: 2.0, rate: 2, count: 2, now: 0, fallbackIntervalSec: 0.5, beatsPerBar: 4 });
+  const interval = (2.6571 - 2.2286) / 2;
+  assert.ok(Math.abs(plan.clicks[1].at - plan.clicks[0].at - interval) < 1e-9);
+  assert.ok(Math.abs(plan.firstBeat.at - plan.playAt - (2.2286 - 2.0) / 2) < 1e-9);
+});
+
+test("count-in without any beat ahead still counts and starts right after", () => {
+  const plan = planCountIn({ beats: [], positionSec: 5, rate: 1, count: 4, now: 10, fallbackIntervalSec: 0.6, beatsPerBar: 4 });
+  assert.equal(plan.firstBeat, null);
+  assert.equal(plan.clicks.length, 4);
+  assert.ok(Math.abs(plan.playAt - (plan.clicks[3].at + 0.6)) < 1e-9);
+  assert.equal(beatIntervalAt([], 0), null);
+  assert.equal(beatIntervalAt(grid([0, 0.5, 1.25]), 9), 0.75, "clamped to the last pair");
 });
