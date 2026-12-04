@@ -15,9 +15,20 @@ export function createAuth(config) {
   const sign = (value) => createHmac("sha256", config.authSecret).update(value).digest("base64url");
   const signFile = (value) => createHmac("sha256", fileSecret).update(value).digest("base64url");
   const loginFailures = new Map();
+  const sessionTtlMs = config.sessionTtlMs ?? 1000 * 60 * 60 * 24 * 30;
 
+  // A personal code wins over the shared one; a user with a personal code cannot use the shared code.
+  const codeFor = (email) => config.loginCodes?.get(email) ?? config.devLoginCode ?? "";
+  // Sessions carry a keyed fingerprint of the code they were issued with, so changing a code logs that user out.
+  const codeKey = (email) => createHmac("sha256", config.authSecret).update(`code:${email}:${codeFor(email)}`).digest("base64url").slice(0, 16);
+
+  function verifyLogin(email, code) {
+    const expected = codeFor(email);
+    const codeOk = expected.length > 0 && safeEqual(code, expected);
+    return config.allowedEmails.has(email) && codeOk;
+  }
   function createSession(email) {
-    const payload = encode({ email, exp: Date.now() + 1000 * 60 * 60 * 24 * 30 });
+    const payload = encode({ email, exp: Date.now() + sessionTtlMs, k: codeKey(email) });
     return `${payload}.${sign(payload)}`;
   }
   function readSession(request) {
@@ -29,6 +40,7 @@ export function createAuth(config) {
       if (!safeEqual(signature, sign(payload))) return null;
       const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
       if (typeof data.email !== "string" || !config.allowedEmails.has(data.email) || Number(data.exp) < Date.now()) return null;
+      if (typeof data.k !== "string" || !safeEqual(data.k, codeKey(data.email))) return null;
       return { email: data.email };
     } catch { return null; }
   }
@@ -73,5 +85,5 @@ export function createAuth(config) {
     else entry.count += 1;
   }
 
-  return { createSession, readSession, requireSession, createFileToken, readFileToken, clientIp, loginBlockedFor, recordLoginFailure, clearLoginFailures: (ip) => loginFailures.delete(ip) };
+  return { verifyLogin, createSession, readSession, requireSession, createFileToken, readFileToken, clientIp, loginBlockedFor, recordLoginFailure, clearLoginFailures: (ip) => loginFailures.delete(ip) };
 }

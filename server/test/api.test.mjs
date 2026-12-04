@@ -204,6 +204,16 @@ test("delete song removes its files and jobs", async () => {
   await assert.rejects(readdir(join(dataDir, "uploads", songId)));
 });
 
+test("refresh: valid session gets a new token, invalid gets 401", async () => {
+  const ok = await fetch(`${base}/api/auth/refresh`, { method: "POST", headers: auth() });
+  assert.equal(ok.status, 200);
+  const body = await json(ok);
+  assert.equal(body.email, EMAIL);
+  assert.equal((await fetch(`${base}/api/songs`, { headers: { authorization: `Bearer ${body.token}` } })).status, 200);
+  assert.equal((await fetch(`${base}/api/auth/refresh`, { method: "POST" })).status, 401);
+  assert.equal((await fetch(`${base}/api/auth/refresh`, { method: "POST", headers: { authorization: `Bearer ${token.slice(0, -2)}xx` } })).status, 401);
+});
+
 test("login rate limit returns 429 after repeated failures", async () => {
   let last;
   for (let i = 0; i < 6; i += 1) last = await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: EMAIL, code: `wrong-${i}` }) });
