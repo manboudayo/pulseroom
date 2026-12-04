@@ -10,7 +10,7 @@ import type {
   VerificationWindow,
 } from "../domain/music";
 import { secondsToSamples } from "../domain/music";
-import type { SourceFeel, TimingSummary } from "../domain/music";
+import type { MeterMapSummary, SourceFeel, TimingSummary } from "../domain/music";
 import { TIMING_PASS_MAX_MS, TIMING_PASS_P95_MS, validateTimingWindows } from "./timing-windows";
 
 const WINDOW_SEC = 10;
@@ -222,6 +222,10 @@ export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, du
     beatGrid,
     variableBeatGrid: parseVariableBeatGrid(raw.variableBeatGrid, sampleRate, meter.numerator),
     timing,
+    meterMap: isRecord(raw.meterMap) && Array.isArray(raw.meterMap.segments)
+      ? { firstDownbeatSec: typeof raw.meterMap.firstDownbeatSec === "number" ? raw.meterMap.firstDownbeatSec : null, segments: raw.meterMap.segments as MeterMapSummary["segments"] }
+      : null,
+    tempoTimeline: Array.isArray(raw.tempoTimeline) ? (raw.tempoTimeline as RhythmAnalysis["tempoTimeline"]) : null,
     featureEvents,
     windows: tenSecondWindows,
     overallMedianDeviationMs: overallMedian,

@@ -75,9 +75,9 @@
 
 | ファイル | 役割 | 使う | 使われる | 外部 |
 |---|---|---|---|---|
-| `App.tsx` | 画面全体の組み立て。曲データの状態を持ち、各フック（hooks/）と各画面（components/）をつなぐ | `components/AnalysisView.tsx` `components/AuthGate.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` `domain/app-state.ts` `domain/music.ts` `domain/project-storage.ts` `hooks/useApiSync.ts` `hooks/useAuth.ts` `hooks/useMicrophoneMonitor.ts` `hooks/usePlayback.ts` `hooks/usePracticeShortcuts.ts` `hooks/useUploadQueue.ts` `lib/api.ts` `lib/chord-candidates.ts` `lib/lyrics.ts` `lib/practice-cursor.ts` `lib/rhythm.ts` `lib/viewport.ts` | `main.tsx` | `react` |
+| `App.tsx` | 画面全体の組み立て。曲データの状態を持ち、各フック（hooks/）と各画面（components/）をつなぐ | `components/AnalysisView.tsx` `components/AuthGate.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` `domain/app-state.ts` `domain/music.ts` `domain/project-storage.ts` `hooks/useApiSync.ts` `hooks/useAuth.ts` `hooks/useMicrophoneMonitor.ts` `hooks/usePlayback.ts` `hooks/usePracticeShortcuts.ts` `hooks/useUploadQueue.ts` `lib/api.ts` `lib/chord-candidates.ts` `lib/lyrics.ts` `lib/practice-cursor.ts` `lib/rhythm.ts` `lib/timeline.ts` `lib/viewport.ts` | `main.tsx` | `react` |
 | `domain/app-state.ts` | 画面の状態の型（表示中のタブ・API接続状態など） | — | `App.tsx` `components/DashboardView.tsx` `components/TopBar.tsx` `hooks/useApiSync.ts` `hooks/useUploadQueue.ts` | — |
-| `domain/music.ts` | 曲データの型（曲・音源・リズム・歌詞・コード）。サーバーとやり取りする形もここで決まる | — | `App.tsx` `components/AnalysisView.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` `domain/project-storage.ts` `hooks/useApiSync.ts` `hooks/usePlayback.ts` `hooks/useUploadQueue.ts` `lib/api.ts` `lib/chord-candidates.ts` `lib/lyrics.ts` `lib/rhythm.ts` `lib/song-sync.ts` | — |
+| `domain/music.ts` | 曲データの型（曲・音源・リズム・歌詞・コード）。サーバーとやり取りする形もここで決まる | — | `App.tsx` `components/AnalysisView.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` `domain/project-storage.ts` `hooks/useApiSync.ts` `hooks/usePlayback.ts` `hooks/useUploadQueue.ts` `lib/api.ts` `lib/chord-candidates.ts` `lib/lyrics.ts` `lib/rhythm.ts` `lib/song-sync.ts` `lib/timeline.ts` | — |
 | `domain/project-storage.ts` | 曲データをブラウザに保存・復元する（壊れたデータは安全な初期値に戻す） | `domain/music.ts` | `App.tsx` | — |
 | `main.tsx` | 画面の入口。App を表示するだけ | `App.tsx` `styles.css` | — | `react` `react-dom/client` |
 | `vite-env.d.ts` | Vite の型定義（import.meta.env など） | — | — | — |
@@ -86,12 +86,12 @@
 
 | ファイル | 役割 | 使う | 使われる | 外部 |
 |---|---|---|---|---|
-| `components/AnalysisView.tsx` | 画面: 解析と10秒検証（ズレ・ノリの表示、BPM・オフセット・拍子の手動補正） | `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | `react` |
+| `components/AnalysisView.tsx` | 画面: 解析と10秒検証（ズレ・ノリの表示、BPM・オフセット・拍子の手動補正） | `components/TimelineEditor.tsx` `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` `lib/timeline.ts` | `App.tsx` | `react` |
 | `components/AuthGate.tsx` | 画面: ログイン（メールアドレス＋ログインコード） | — | `App.tsx` | — |
 | `components/DashboardView.tsx` | 画面: 曲ワークスペース（音源・資料のアップロード、YouTube取込、プレビュー） | `domain/app-state.ts` `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | `react` |
 | `components/LyricsView.tsx` | 画面: 歌詞・セクション・コード（タイミング編集、自動推定、コード候補の採用） | `domain/music.ts` `lib/chord-candidates.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | `react` |
 | `components/PracticeView.tsx` | 画面: 練習プレイヤー（歌詞・コード表示、クリック、テンポ追従、ループ、ステム音量） | `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` `lib/viewport.ts` | `App.tsx` | `react` |
-| `components/TimelineEditor.tsx` | 画面: 拍子・テンポのタイムテーブルを手で直す（区切りの追加・削除、拍子とBPMの変更） | `components/TimelineTables.tsx` | — | `react` |
+| `components/TimelineEditor.tsx` | 画面: 拍子・テンポのタイムテーブルを手で直す（区切りの追加・削除、拍子とBPMの変更） | `components/TimelineTables.tsx` | `components/AnalysisView.tsx` | `react` |
 | `components/TimelineTables.tsx` | 画面: 拍子タイムテーブルとテンポタイムテーブル（ms の小数点以下まで） | — | `components/TimelineEditor.tsx` | — |
 | `components/TopBar.tsx` | 画面: 上部バー（BPM・保存状態・ログアウト・タブ切り替え） | `domain/app-state.ts` `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | — |
 
@@ -118,5 +118,7 @@
 | `lib/practice-cursor.ts` | 今の時刻で鳴っている歌詞・コードと、次の歌詞・コードを求める | — | `App.tsx` | — |
 | `lib/rhythm.ts` | リズム結果の変換（サーバー形式 → 画面形式）、手動補正の適用、拍グリッドの作成 | `domain/music.ts` `lib/timing-windows.ts` | `App.tsx` `components/AnalysisView.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` `lib/lyrics.ts` `lib/song-sync.ts` | — |
 | `lib/song-sync.ts` | サーバーから来た曲・ジョブの内容を、画面の曲データに反映する（純粋関数） | `domain/music.ts` `lib/api.ts` `lib/rhythm.ts` | `hooks/useApiSync.ts` | — |
+| `lib/timeline-grid.ts` | 拍子・テンポのタイムテーブルから、クリックを鳴らす拍の列を作る | — | `lib/timeline.ts` | — |
+| `lib/timeline.ts` | 自動推定の拍子・テンポ表と、手で直した表のどちらを使うかを決め、クリック用の拍（BeatMarker）に変える | `domain/music.ts` `lib/timeline-grid.ts` | `App.tsx` `components/AnalysisView.tsx` | — |
 | `lib/timing-windows.ts` | 10秒窓の厳格判定（server/beat-timing.mjs と同じ処理。一致はテストで保証） | — | `lib/rhythm.ts` | — |
 | `lib/viewport.ts` | 縦表示・横表示の判定と切り替え | — | `App.tsx` `components/PracticeView.tsx` | `react` |

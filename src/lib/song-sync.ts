@@ -38,6 +38,7 @@ export function mergeRestoredSong(current: SongProject, serverSong: ServerSongRe
     audioMeta: serverSong.audioMeta ?? current.audioMeta ?? null,
     chordCandidates: serverSong.chordCandidates ?? current.chordCandidates ?? null,
     manualRhythmOverrides: serverSong.manualRhythmOverrides ?? current.manualRhythmOverrides ?? null,
+    manualTimeline: serverSong.manualTimeline ?? current.manualTimeline ?? null,
     analysisJobId: serverSong.analysisJobId ?? current.analysisJobId,
     updatedAt: new Date().toISOString(),
   };

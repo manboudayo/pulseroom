@@ -1,10 +1,17 @@
 // [役割] 画面: 解析と10秒検証（ズレ・ノリの表示、BPM・オフセット・拍子の手動補正）
 import { useState } from "react";
-import type { ManualRhythmOverrides, RhythmAnalysis, SongProject, VerificationWindow } from "../domain/music";
+import type { ManualRhythmOverrides, ManualTimeline, RhythmAnalysis, SongProject, VerificationWindow } from "../domain/music";
+import type { TimelineRows } from "../lib/timeline";
+import { TimelineEditor } from "./TimelineEditor";
 import { statusLabel } from "../lib/lyrics";
 import { formatBpm, formatTime } from "../lib/rhythm";
 
 interface AnalysisViewProps {
+  timeline: TimelineRows & { manual: boolean };
+  autoTimeline: TimelineRows;
+  currentTime: number;
+  onSeekTo: (sec: number) => void;
+  onUpdateTimeline: (next: ManualTimeline | null) => void;
   project: SongProject;
   effectiveRhythm: RhythmAnalysis;
   apiSongReady: boolean;
@@ -24,6 +31,11 @@ export function AnalysisView({
   onStartAnalysis,
   onRetryJob,
   onUpdateManualOverrides,
+  timeline,
+  autoTimeline,
+  currentTime,
+  onSeekTo,
+  onUpdateTimeline,
 }: AnalysisViewProps) {
   const [windowFilter, setWindowFilter] = useState<"all" | "review" | "pass">("all");
   const raw = project.rhythm;
@@ -262,6 +274,35 @@ export function AnalysisView({
           </section>
         )}
       </div>
+
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <p className="kicker">METER / TEMPO TIMELINE</p>
+            <h2>拍子・テンポのタイムテーブル</h2>
+          </div>
+          <span className={`badge ${timeline.manual ? "good" : "review"}`}>{timeline.manual ? "手で直した表でクリック中" : "自動推定（候補）"}</span>
+        </div>
+        <p className="hint">
+          自動推定は候補です。違う所は、再生して「今の位置で区切る」で区切りを足し、拍子やBPMを選び直してください。直すとクリックはこの表どおりに鳴ります（時刻は秒の小数点以下6桁＝1マイクロ秒）。
+        </p>
+        {timeline.meterRows.length === 0 && timeline.tempoRows.length === 0 ? (
+          <p className="hint">解析すると表示されます。</p>
+        ) : (
+          <TimelineEditor
+            meterRows={timeline.meterRows}
+            tempoRows={timeline.tempoRows}
+            autoMeterRows={autoTimeline.meterRows}
+            autoTempoRows={autoTimeline.tempoRows}
+            currentTime={currentTime}
+            onSeekTo={onSeekTo}
+            onChange={(next) => {
+              const isAuto = JSON.stringify(next.meterRows) === JSON.stringify(autoTimeline.meterRows) && JSON.stringify(next.tempoRows) === JSON.stringify(autoTimeline.tempoRows);
+              onUpdateTimeline(isAuto ? null : { ...next, firstDownbeatSec: timeline.firstDownbeatSec });
+            }}
+          />
+        )}
+      </section>
 
       <section className="panel">
         <div className="panel-heading">

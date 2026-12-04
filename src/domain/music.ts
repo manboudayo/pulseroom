@@ -110,8 +110,26 @@ export interface RhythmAnalysis {
   sourceLabels?: string[];
   algorithmVersion?: string;
   timing?: TimingSummary | null;
+  meterMap?: MeterMapSummary | null;
+  tempoTimeline?: (TimelineTempoRow & { endSec: number })[] | null;
   /** Tempo-following click grid from a variable tempo map. A candidate: used only when the user turns it on. */
   variableBeatGrid?: BeatMarker[] | null;
+}
+
+export interface TimelineMeterRow { startSec: number; numerator: number; denominator: number }
+export interface TimelineTempoRow { startSec: number; bpm: number; bpmEnd: number | null }
+
+/** Meter timetable estimated by the server (a candidate). */
+export interface MeterMapSummary {
+  firstDownbeatSec: number | null;
+  segments: { startSec: number; endSec: number; numerator: number; denominator: number; bars: number; startBar: number }[];
+}
+
+/** The user's corrected meter / tempo timetable; the click follows it when present. */
+export interface ManualTimeline {
+  meterRows: TimelineMeterRow[];
+  tempoRows: TimelineTempoRow[];
+  firstDownbeatSec?: number | null;
 }
 
 /** User manual corrections kept strictly separate from raw server analysis output. */
@@ -205,6 +223,7 @@ export interface SongProject {
   sections: Section[];
   rhythm: RhythmAnalysis;
   manualRhythmOverrides?: ManualRhythmOverrides | null;
+  manualTimeline?: ManualTimeline | null;
   audioMeta?: AudioMetaSummary | null;
   futureCodes: FutureCodeEvent[];
   chordCandidates?: ChordCandidates | null;
