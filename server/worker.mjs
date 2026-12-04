@@ -10,6 +10,7 @@ import { analysisInputAssetIds, analysisRevision, sameAnalysisInputs, selectAnal
 import { analyzeRhythmSources } from "./rhythm-analysis.mjs";
 import { buildChordCandidates, CHORD_SAMPLE_RATE, decodeAudioPcm } from "./chord-candidates.mjs";
 import { analyzeMeterAndTempo } from "./meter-analysis.mjs";
+import { separateStems, stemSeparationConfig } from "./stem-separation.mjs";
 
 const BAND_SOURCES = [["band_high", "highpass=f=5000,highpass=f=5000"], ["band_low", "lowpass=f=120,lowpass=f=120"]];
 
@@ -61,7 +62,7 @@ function summarize(raw) {
   };
 }
 
-export function createWorker({ getStore, persistStore, storage, ffprobePath = "ffprobe", ffmpegPath = "ffmpeg", maxAttempts = 3, intervalMs = 5000 }) {
+export function createWorker({ getStore, persistStore, storage, ffprobePath = "ffprobe", ffmpegPath = "ffmpeg", maxAttempts = 3, intervalMs = 5000, stemSeparation = stemSeparationConfig(), separate = separateStems }) {
   let running = false;
   const now = () => new Date().toISOString();
 
@@ -128,6 +129,31 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
           envelope: coarse,
         };
       }
+      // Automatic stems (optional): used for this analysis only, then deleted. A part the user
+      // uploaded wins over its separated version. Failure is a warning, never a failed job.
+      let autoStems = null;
+      if (stemSeparation) {
+        await update(job, { stage: "stem-separation", progress: 93 });
+        const startedAt = Date.now();
+        let separated = null;
+        try {
+          separated = await separate(await resolveLocalPath(main.storageKey), stemSeparation);
+          const uploaded = new Set(targets.map((target) => target.label));
+          const used = [];
+          for (const stem of separated.stems) {
+            if (uploaded.has(stem.part)) continue;
+            const decoded = await decodeAudioEnvelope(stem.path, { ffmpegPath, sampleRate: 48_000, frameSamples: 480, fineHopSamples: 24, maxSeconds: 15 * 60 });
+            fineRhythmSources.push({ label: stem.part, envelope: decoded.envelope, frameSec: decoded.frameSec, fine: decoded.fine, fineHopSec: decoded.fineHopSec });
+            used.push(stem.part);
+          }
+          autoStems = { model: separated.model, parts: used, seconds: Number(((Date.now() - startedAt) / 1000).toFixed(1)) };
+        } catch (error) {
+          warnings.push(`自動ステム分離に失敗しました（${error instanceof Error ? error.message : "unknown_error"}）`);
+        } finally {
+          await separated?.cleanup?.();
+        }
+        if (!alive(job, song)) return;
+      }
       const rhythm = analyzeRhythmSources(fineRhythmSources, results.main.durationSec, { sampleRate: results.main.sampleRate ?? 48_000 });
       // Chord candidates are optional: a failure here becomes a warning, never a failed job.
       let chordCandidates = null;
@@ -152,12 +178,12 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         await update(job, { status: "superseded", error: "analysis_input_changed", finishedAt: now() });
         return;
       }
-      song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, warnings };
+      song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, autoStems, warnings };
       song.audioFeatures = { version: 1, method: "ffmpeg-f32le-rms-peak", generatedAt: now(), sources: featureSources };
       song.rhythm = rhythm;
       song.chordCandidates = chordCandidates;
       song.updatedAt = now();
-      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, rhythmCandidate: true, chordCandidates: Boolean(chordCandidates), pending: PENDING_STAGES, warnings } });
+      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, rhythmCandidate: true, chordCandidates: Boolean(chordCandidates), pending: stemSeparation ? PENDING_STAGES.filter((stage) => stage !== "stem-separation") : PENDING_STAGES, warnings } });
     } catch (error) {
       if (!getStore().jobs.includes(job) || job.status === "superseded") return;
       const code = error instanceof Error ? error.message : "unknown_error";

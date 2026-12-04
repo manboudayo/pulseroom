@@ -55,6 +55,20 @@
 
 画面を WebDev の静的ホスティング（`pnpm run build` → `dist/`）、`/api/*` だけをコンテナに送る構成でも動きます。コンテナに `dist/` が無ければ、サーバーは API だけを返します。通常は 2. の1コンテナ構成の方が設定が少なく、つなぎ間違いが起きません。
 
+## 6. 自動ステム分離（任意・あとから追加でよい）
+
+既定ではオフです。オンにすると、解析のときに曲をドラム・ベース・ボーカル・その他へ自動で分けます。分けた音は、パートごとのノリの測定と拍の基準に使い、解析が終わったら消します（保存しません）。
+
+- 必要なもの：コンテナに Python 3 と `pip install demucs`（CPU版PyTorchを含めてイメージが約1〜2GB増えます）
+- 環境変数：
+  - `PULSEROOM_STEM_SEPARATION=demucs`（これでオン）
+  - `PULSEROOM_DEMUCS_PYTHON=python3`（demucs を入れた Python）
+  - `PULSEROOM_DEMUCS_MODEL=htdemucs`（`htdemucs_6s` にするとギター・ピアノも分けます）
+  - `PULSEROOM_DEMUCS_TIMEOUT_SEC=1800`
+- 時間：CPUだけだと、4分の曲で6〜8分ほどかかります（解析ジョブはバックグラウンドで進みます）
+- 失敗しても解析自体は成功し、「自動ステム分離に失敗しました（理由）」という警告が出るだけです
+- ライセンス：Demucs のコードは MIT です。モデルの重みは非商用とする情報がありますが、PulseRoom は仲間内だけで使い商用利用しないので問題ありません
+
 ## 注意
 
 - Docker 内の JSON ファイルとローカルディスクは、再起動で消えます。`DATABASE_URL` と `MANUS_API_URL` / `MANUS_API_KEY` が揃っていない環境では、データが残る前提にしないでください。

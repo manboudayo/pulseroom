@@ -51,10 +51,11 @@
 | `pulse-tracker.mjs` | テンポが徐々に変わっても拍（パルス）を追いかけて、1つずつの時刻とBPMを出す | — | `meter-analysis.mjs` | — |
 | `rhythm-analysis.mjs` | リズム解析の本体（オンセット検出 → テンポ候補 → 拍グリッド → 10秒検証 → テンポ追従の拍） | `beat-timing.mjs` `stats.mjs` `tempo-map.mjs` `tempo-octave.mjs` `variable-beat-grid.mjs` | `worker.mjs` | — |
 | `stats.mjs` | 中央値・パーセンタイルなど、解析で共通に使う統計の小道具 | — | `beat-features.mjs` `beat-timing.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
+| `stem-separation.mjs` | 自動ステム分離（Demucs）を子プロセスで実行し、パートごとのWAVの場所を返す。PULSEROOM_STEM_SEPARATION=demucs のときだけ使う | — | `worker.mjs` | `node:child_process` `node:fs/promises` `node:os` `node:path` |
 | `tempo-map.mjs` | テンポが変わる大まかな区間を見つける（細かい位置は beat-timing.mjs が決め直す） | — | `rhythm-analysis.mjs` | — |
 | `tempo-octave.mjs` | 局所テンポの倍・半分の取り違えを直し、本当のテンポ変化だけを区間として残す | — | `rhythm-analysis.mjs` | — |
 | `variable-beat-grid.mjs` | 区間ごとのテンポから拍を並べる（beat-timing.mjs の当てはめが失敗したときの予備） | — | `rhythm-analysis.mjs` | — |
-| `worker.mjs` | 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない | `analysis-inputs.mjs` `audio-envelope.mjs` `chord-candidates.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` | `index.mjs` | `node:child_process` |
+| `worker.mjs` | 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない | `analysis-inputs.mjs` `audio-envelope.mjs` `chord-candidates.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` `stem-separation.mjs` | `index.mjs` | `node:child_process` |
 
 ## サーバー：取り込み
 
