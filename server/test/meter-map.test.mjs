@@ -256,3 +256,17 @@ test("N=4000でも1000ms以内に処理できる", () => {
     `処理時間が1000msを超えた: ${elapsed.toFixed(2)}ms`,
   );
 });
+
+test("PATCH validation for the user's corrected timetable", async () => {
+  const { validateSongPatch } = await import("../routes/songs.mjs");
+  const ok = { meterRows: [{ startSec: 0, numerator: 4, denominator: 4 }, { startSec: 12.345678, numerator: 7, denominator: 8 }], tempoRows: [{ startSec: 0, bpm: 220, bpmEnd: 247 }], firstDownbeatSec: 0.3 };
+  assert.deepEqual(validateSongPatch({ manualTimeline: ok }).updates.manualTimeline, ok);
+  assert.equal(validateSongPatch({ manualTimeline: null }).updates.manualTimeline, null);
+  for (const bad of [
+    { ...ok, meterRows: [{ startSec: 0, numerator: 11, denominator: 8 }] },
+    { ...ok, tempoRows: [{ startSec: 0, bpm: 1000, bpmEnd: null }] },
+    { ...ok, meterRows: [{ startSec: 5, numerator: 4, denominator: 4 }, { startSec: 1, numerator: 3, denominator: 4 }] },
+    { ...ok, firstDownbeatSec: -1 },
+    [],
+  ]) assert.ok(validateSongPatch({ manualTimeline: bad }).error, JSON.stringify(bad));
+});

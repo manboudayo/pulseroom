@@ -132,6 +132,12 @@ export function tempoRows(pulses, durationSec, toleranceBpm = 0.3) {
     rows.push({ startSec: pulses[start].timeSec, endSec: rowEnd, bpm, bpmEnd: Math.abs(bpmEnd - bpm) < 0.05 ? null : bpmEnd });
     start = end + 1;
   }
+  // A row shorter than a beat or two is the hand-over at a tempo step, not a tempo of its own:
+  // give its time to the row before it.
+  for (let i = rows.length - 1; i > 0; i -= 1) {
+    const span = rows[i].endSec - rows[i].startSec;
+    if (span < 4 * (60 / (rows[i].bpm * 2))) { rows[i - 1].endSec = rows[i].endSec; rows.splice(i, 1); }
+  }
   // Neighbouring flat rows at the same tempo (split by noise) are one row.
   const merged = [];
   for (const row of rows) {
@@ -181,7 +187,8 @@ export function analyzeMeterAndTempo(pcm, sampleRate, rhythm, durationSec) {
   const beatBpm = Number(rhythm?.tempo?.bpm);
   const anchorTimes = rhythm?.timing?.anchorOnsets ?? [];
   if (!(beatBpm > 0) || anchorTimes.length < 8 || !(durationSec > 0)) return null;
-  const subdivision = chooseSubdivision(pcm, sampleRate, beatBpm, rhythm.phaseOffsetSec ?? 0, durationSec);
+  // The beat chosen by rhythm-analysis (chooseBeatLevel) is the quarter note; eighths are its halves.
+  const subdivision = 2;
   const tempoSegments = rhythm.tempoMap?.isVariable ? rhythm.tempoMap.segments : [];
   const grid = fitPulseGrid(anchorTimes.map((timeSec) => ({ timeSec })), { bpm: beatBpm, offsetSec: rhythm.phaseOffsetSec ?? 0, segments: tempoSegments }, durationSec, subdivision);
   if (!grid || grid.pulses.length < 8) return null;

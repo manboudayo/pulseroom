@@ -7,6 +7,7 @@
 import { buildVariableBeatGrid } from "./variable-beat-grid.mjs";
 import { fitGridWithAnchor, fitVariableGrid, MATCH_FRACTION, refineOnsetTime, TIMING_PASS_MAX_MS, TIMING_PASS_P95_MS, validateTimingWindows } from "./beat-timing.mjs";
 import { median, percentile } from "./stats.mjs";
+import { stabilizeTempoSegments } from "./tempo-octave.mjs";
 import { buildTempoMap } from "./tempo-map.mjs";
 
 function finite(value, fallback = 0) {
@@ -515,9 +516,21 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
   const coarseTempoMap = tempoMapResult(consensusOnsets, finalBpm, Number(durationSec), selected.score, qualityOverall);
   const variableBeatGrid = variableBeatGridResult(coarseTempoMap, phaseOffsetSec, Number(durationSec), sampleRate, anchorOnsets);
   // When the piecewise fit succeeded, show its change points and tempos (the coarse ones can be off by ~1 s).
-  const tempoMap = variableBeatGrid?.segments
-    ? { ...coarseTempoMap, segments: variableBeatGrid.segments, coarseSegments: coarseTempoMap.segments }
-    : coarseTempoMap;
+  // Model choice: tempo changes are reported only if the piecewise grid fits the anchor's onsets
+  // clearly better (≥ 30 % smaller typical distance) than one constant grid, or if all refitted
+  // pieces agree within 0.3 % anyway. Noisy local tempo estimates alone never make a song "variable".
+  const fittedBpms = variableBeatGrid?.segments?.map((seg) => seg.bpm) ?? [];
+  const constantError = gridError(beats.map((b) => b.timeSec), anchorOnsets);
+  const variableError = variableBeatGrid ? gridError(variableBeatGrid.beats.map((b) => b.timeSec), anchorOnsets) : Infinity;
+  const steady = Boolean(variableBeatGrid) && (
+    (fittedBpms.length >= 2 && (Math.max(...fittedBpms) - Math.min(...fittedBpms)) / Math.min(...fittedBpms) < 0.003) ||
+    !(variableError < constantError * 0.7)
+  );
+  const tempoMap = steady
+    ? { ...coarseTempoMap, status: qualityOverall, isVariable: false, segments: [{ startSec: 0, endSec: Number(durationSec), bpm: finalBpm, confidence: selected.score }], coarseSegments: coarseTempoMap.segments }
+    : variableBeatGrid?.segments
+      ? { ...coarseTempoMap, segments: variableBeatGrid.segments, coarseSegments: coarseTempoMap.segments }
+      : coarseTempoMap;
 
   return {
     schemaVersion: 2,
@@ -535,7 +548,7 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
       anchorOnsets: anchorOnsets.slice(0, 20_000).map((o) => Number(o.timeSec.toFixed(6))),
     },
     tempoMap,
-    variableBeatGrid,
+    variableBeatGrid: steady ? null : variableBeatGrid,
     windowValidation: { status: "not_implemented", windows: legacyWindows },
     featureEvents: perSourceOnsets.slice(0, 2000),
     consensusOnsets: consensusOnsets.slice(0, 1000),
@@ -553,7 +566,14 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
  * a variable result is surfaced for user review only and never marks the analysis as final.
  */
 function tempoMapResult(consensusOnsets, finalBpm, durationSec, score, qualityOverall) {
-  const { segments, isVariable } = buildTempoMap(consensusOnsets);
+  const raw = buildTempoMap(consensusOnsets);
+  // Local tempo estimates jump to ×½ ×2 ×⅓ ×3 of the real tempo; fold them back and keep only
+  // (×1.5 / ×⅔ are not folded here: they cannot be told apart from a real 40 % tempo change)
+  // sustained changes (≥ 8 s, ≥ 2 %), so a steady song is not reported as changing tempo.
+  const segments = raw.segments.length
+    ? stabilizeTempoSegments(raw.segments.map((s) => ({ startSec: s.startSec, endSec: s.endSec, bpm: s.bpm, confidence: Math.max(0, Math.min(1, s.confidence ?? 0.5)) })), { referenceBpm: finalBpm, factors: [1 / 3, 0.5, 1, 2, 3] })
+    : [];
+  const isVariable = segments.length >= 2;
   if (!segments.length) {
     return {
       status: "insufficient_evidence",
@@ -592,6 +612,21 @@ function variableBeatGridResult(tempoMap, firstBeatSec, durationSec, sampleRate,
     segments: fitted ? fitted.segments.map((seg) => ({ startSec: Number(seg.startSec.toFixed(6)), endSec: Number(seg.endSec.toFixed(6)), bpm: Number(seg.bpm.toFixed(6)), confidence: seg.confidence })) : null,
     beats: beats.map((beat) => ({ timeSec: Number(beat.timeSec.toFixed(6)), sampleIndex: beat.sampleIndex, bpm: beat.bpm, confidence: beat.confidence })),
   };
+}
+
+/** Median distance from onsets to the nearest grid beat (onsets within 20 % of a beat spacing). */
+function gridError(beatTimes, onsets) {
+  if (beatTimes.length < 2) return Infinity;
+  const distances = [];
+  let j = 0;
+  for (const onset of onsets) {
+    const t = onset.timeSec;
+    while (j < beatTimes.length - 2 && beatTimes[j + 1] <= t) j += 1;
+    const spacing = beatTimes[j + 1] - beatTimes[j];
+    const d = Math.min(Math.abs(t - beatTimes[j]), Math.abs(beatTimes[j + 1] - t));
+    if (d <= 0.2 * spacing) distances.push(d);
+  }
+  return distances.length >= 8 ? median(distances) : Infinity;
 }
 
 /** Create a continuous beat grid; no grid entries are dropped for quiet sections. */

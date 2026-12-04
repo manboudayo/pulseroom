@@ -9,6 +9,9 @@ import { decodeAudioEnvelope } from "./audio-envelope.mjs";
 import { analysisInputAssetIds, analysisRevision, sameAnalysisInputs, selectAnalysisTargets } from "./analysis-inputs.mjs";
 import { analyzeRhythmSources } from "./rhythm-analysis.mjs";
 import { buildChordCandidates, CHORD_SAMPLE_RATE, decodeAudioPcm } from "./chord-candidates.mjs";
+import { analyzeMeterAndTempo } from "./meter-analysis.mjs";
+
+const BAND_SOURCES = [["band_high", "highpass=f=5000,highpass=f=5000"], ["band_low", "lowpass=f=120,lowpass=f=120"]];
 
 export const PENDING_STAGES = ["tempo-map", "beat-grid", "stem-separation", "forced-alignment", "realtime-follow"];
 
@@ -106,6 +109,14 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         const localPath = await resolveLocalPath(target.asset.storageKey);
         const decoded = await decodeAudioEnvelope(localPath, { ffmpegPath, sampleRate: 48_000, frameSamples: 480, fineHopSamples: 24, maxSeconds: 15 * 60 });
         fineRhythmSources.push({ label: target.label, envelope: decoded.envelope, frameSec: decoded.frameSec, fine: decoded.fine, fineHopSec: decoded.fineHopSec });
+        if (target.label === "main") {
+          // Band-split onsets of the mix: hi-hat/snare attacks (high) and kick (low) mark the
+          // beat more cleanly than the full mix, which also carries vocals and pads.
+          for (const [label, filter] of BAND_SOURCES) {
+            const band = await decodeAudioEnvelope(localPath, { ffmpegPath, sampleRate: 48_000, frameSamples: 480, fineHopSamples: 24, maxSeconds: 15 * 60, filter });
+            fineRhythmSources.push({ label, envelope: band.envelope, frameSec: band.frameSec, fine: band.fine, fineHopSec: band.fineHopSec });
+          }
+        }
         const coarse = downsampleEnvelope(decoded.envelope, 10);
         featureSources[target.label] = {
           assetId: target.asset.id,
@@ -124,6 +135,13 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         await update(job, { stage: "auto-chords", progress: 96 });
         const pcm = await decodeAudioPcm(await resolveLocalPath(main.storageKey), { ffmpegPath, sampleRate: CHORD_SAMPLE_RATE, maxSeconds: 15 * 60 });
         chordCandidates = { sourceAssetId: main.id, ...buildChordCandidates(pcm, CHORD_SAMPLE_RATE, { beats: rhythm?.beatGrid?.beats ?? [], generatedAt: now() }) };
+        // Meter and tempo timetables (candidates; the user can correct them in the app).
+        try {
+          const timetables = analyzeMeterAndTempo(pcm, CHORD_SAMPLE_RATE, rhythm, results.main.durationSec ?? 0);
+          if (timetables) { rhythm.meterMap = timetables.meterMap; rhythm.tempoTimeline = timetables.tempoTimeline; }
+        } catch (error) {
+          warnings.push(`拍子・テンポの時間表の推定に失敗しました（${error instanceof Error ? error.message : "unknown_error"}）`);
+        }
       } catch (error) {
         warnings.push(`コード候補の推定に失敗しました（${error instanceof Error ? error.message : "unknown_error"}）`);
       }
