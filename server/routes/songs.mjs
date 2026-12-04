@@ -1,5 +1,6 @@
 // [役割] API: /api/songs と /api/songs/<id>（曲の作成・取得・更新・削除、/youtube 取込、/analysis 開始、/lyrics/align）
 import { createReadStream } from "node:fs";
+import { ALLOWED_METERS } from "../contracts.mjs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { STEM_PARTS } from "../config.mjs";
@@ -26,7 +27,7 @@ function validManualRhythmOverrides(value) {
   return true;
 }
 
-const ALLOWED_METERS = new Set(["1/4", "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", "3/8", "5/8", "6/8", "7/8", "9/8", "12/8"]);
+const METER_SET = new Set(ALLOWED_METERS);
 
 /**
  * The user's corrected meter / tempo timetable. null clears it (back to the automatic one).
@@ -39,7 +40,7 @@ export function validManualTimeline(value) {
   const sorted = (rows) => rows.every((row, i) => i === 0 || row.startSec >= rows[i - 1].startSec);
   const { meterRows, tempoRows, firstDownbeatSec } = value;
   if (!Array.isArray(meterRows) || meterRows.length > 2000 || !Array.isArray(tempoRows) || tempoRows.length > 2000) return false;
-  if (!meterRows.every((row) => row && finiteTime(row.startSec) && ALLOWED_METERS.has(`${row.numerator}/${row.denominator}`))) return false;
+  if (!meterRows.every((row) => row && finiteTime(row.startSec) && METER_SET.has(`${row.numerator}/${row.denominator}`))) return false;
   const bpmOk = (b) => Number.isFinite(b) && b >= 20 && b <= 400;
   if (!tempoRows.every((row) => row && finiteTime(row.startSec) && bpmOk(row.bpm) && (row.bpmEnd === null || row.bpmEnd === undefined || bpmOk(row.bpmEnd)))) return false;
   if (!sorted(meterRows) || !sorted(tempoRows)) return false;

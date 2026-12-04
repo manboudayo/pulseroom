@@ -4,69 +4,13 @@
 // pulse runs straight through, so meters are found on an eighth-note grid: the bar lengths
 // in eighths that best explain where the accents (kick, chord change) fall.
 import { fitPulseGrid } from "./beat-timing.mjs";
-import { onsetStrengths, pulseAccents } from "./beat-features.mjs";
+import { pulseAccents } from "./beat-features.mjs";
 import { estimateMeterMap } from "./meter-map.mjs";
 import { trackPulses } from "./pulse-tracker.mjs";
 import { median } from "./stats.mjs";
 
-/** Eighth-note pulses are expected between these rates (quarter = 120–240 BPM). */
-const EIGHTH_MIN_BPM = 240;
-const EIGHTH_MAX_BPM = 480;
-
-/** How many pulses per detected beat give an eighth-note pulse (the beat may be a half, quarter or eighth). */
-export function eighthSubdivision(beatBpm) {
-  for (const s of [1, 2, 4]) if (beatBpm * s >= EIGHTH_MIN_BPM && beatBpm * s < EIGHTH_MAX_BPM) return s;
-  return beatBpm * 2 < EIGHTH_MIN_BPM ? 4 : 1;
-}
-
 const round6 = (v) => Number(v.toFixed(6));
 
-
-/** Quarter-note tempo range used to decide which pulse is the eighth note. */
-const QUARTER_MIN_BPM = 90;
-const QUARTER_MAX_BPM = 250;
-/** Notes between the pulses of a grid must start at least this strongly (vs. on the pulses) to count. */
-const MIN_IN_BETWEEN_RATIO = 0.15;
-
-/**
- * Eighth-note subdivision of the detected beat. Tempo detection can lock onto 2, 3 or 4
- * beats (64 BPM for a 192 BPM song full of 3/4 and 6/8; 60 BPM for a 240 BPM punk song).
- * Every split whose quarter-note tempo is plausible is a candidate. Starting from the
- * coarsest, a finer split is taken while notes really start between the coarser pulses,
- * measured on the audio itself (detected onsets miss quiet hi-hats).
- */
-export function chooseSubdivision(pcm, sampleRate, beatBpm, offsetSec, durationSec) {
-  const candidates = [1, 2, 3, 4, 6, 8, 12, 16].filter((s) => {
-    const quarter = (beatBpm * s) / 2;
-    return quarter >= QUARTER_MIN_BPM && quarter <= QUARTER_MAX_BPM;
-  });
-  if (!candidates.length) return eighthSubdivision(beatBpm);
-  const gridTimes = (s, from = 0) => {
-    const period = 60 / (beatBpm * s);
-    const out = [];
-    for (let k = Math.ceil((from - offsetSec) / period); offsetSec + k * period < durationSec; k += 1) if (offsetSec + k * period >= 0) out.push({ k, t: offsetSec + k * period });
-    return out;
-  };
-  const meanStrength = (points) => {
-    if (!points.length) return 0;
-    const values = onsetStrengths(pcm, sampleRate, points.map((p) => p.t));
-    return values.reduce((a, b) => a + b, 0) / values.length;
-  };
-  const trace = [];
-  let chosen = candidates[0];
-  for (const s of candidates.slice(1)) {
-    if (s % chosen !== 0) continue;
-    const factor = s / chosen;
-    const fine = gridTimes(s);
-    const onCoarse = meanStrength(fine.filter((p) => p.k % factor === 0));
-    const between = meanStrength(fine.filter((p) => p.k % factor !== 0));
-    const ratio = onCoarse > 0 ? between / onCoarse : 0;
-    trace.push({ from: chosen, to: s, ratio: Number(ratio.toFixed(3)) });
-    if (ratio >= MIN_IN_BETWEEN_RATIO) chosen = s;
-  }
-  if (process.env.PULSEROOM_DEBUG_METER) console.error("subdivision", JSON.stringify({ candidates, trace, chosen }));
-  return chosen;
-}
 
 /** Median distance (s) from onsets to their nearest pulse, counting onsets within 20% of a pulse. */
 function fitError(pulseTimes, onsetTimes) {

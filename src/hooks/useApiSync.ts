@@ -11,7 +11,7 @@ import {
   listSongsOnServer,
   patchSongOnServer,
 } from "../lib/api";
-import { applyAnalyzedSong, applyJobStatus, mergeRestoredSong, usableAutoStems } from "../lib/song-sync";
+import { applyAnalyzedSong, applyJobStatus, mergeRestoredSong, replaceAutoStemUrls, usableAutoStems } from "../lib/song-sync";
 
 const CLIENT_PROJECT_ID_KEY = "pulseroom:client-project-id";
 const API_SONG_ID_KEY = "pulseroom:api-song-id";
@@ -40,6 +40,13 @@ type Setters = {
  */
 export function useApiSync(project: SongProject, authToken: string | null, setters: Setters) {
   const { setProject, setAudioUrl, setStemUrls, setAssetPreviewUrls } = setters;
+  // Which parts currently play a separated stem, so a newer separation (or none) can replace them.
+  const autoStemPartsRef = useRef<string[]>([]);
+  const applyAutoStemUrls = (autoUrls: Record<string, string>, uploadedParts: string[], uploadedUrls: Record<string, string> = {}) => {
+    const oldAuto = autoStemPartsRef.current;
+    autoStemPartsRef.current = Object.keys(autoUrls);
+    setStemUrls((prev) => replaceAutoStemUrls({ ...prev, ...uploadedUrls }, autoUrls, oldAuto, uploadedParts));
+  };
   const [apiStatus, setApiStatus] = useState<ApiStatus>("offline");
   const [apiSongReady, setApiSongReady] = useState(false);
   const clientProjectIdRef = useRef(stableClientProjectId());
@@ -68,12 +75,13 @@ export function useApiSync(project: SongProject, authToken: string | null, sette
       const url = await fetchAssetSignedUrl(songId, stem.id, token, signal);
       if (url) stemUrls[stem.part] = url;
     }
+    const autoUrls: Record<string, string> = {};
     for (const stem of usableAutoStems(serverSong, mainAudio?.id)) {
       if (signal?.aborted) return;
       const url = await fetchAssetSignedUrl(songId, stem.id, token, signal);
-      if (url) stemUrls[stem.part] = url;
+      if (url) autoUrls[stem.part] = url;
     }
-    if (Object.keys(stemUrls).length > 0 && !signal?.aborted) setStemUrls((prev) => ({ ...prev, ...stemUrls }));
+    if (!signal?.aborted) applyAutoStemUrls(autoUrls, Object.keys(stemUrls), stemUrls);
 
     const previewUrls: Record<string, string> = {};
     for (const asset of serverAssets) {
@@ -218,7 +226,7 @@ export function useApiSync(project: SongProject, authToken: string | null, sette
               const url = await fetchAssetSignedUrl(apiSongIdRef.current, stem.id, authToken, controller.signal);
               if (url) urls[stem.part] = url;
             }
-            if (Object.keys(urls).length > 0 && !controller.signal.aborted) setStemUrls((prev) => ({ ...prev, ...urls }));
+            if (!controller.signal.aborted) applyAutoStemUrls(urls, (song.stems ?? []).map((stem) => stem.part));
           }
           return;
         }

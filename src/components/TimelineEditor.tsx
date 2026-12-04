@@ -1,5 +1,6 @@
 // [役割] 画面: 拍子・テンポのタイムテーブルを手で直す（区切りの追加・削除、拍子とBPMの変更）
 import { useState } from 'react';
+import { METER_OPTIONS } from "../lib/meters";
 import { formatPreciseTime } from './TimelineTables';
 
 export interface MeterRow {
@@ -24,21 +25,6 @@ export interface TimelineEditorProps {
   onSeekTo: (sec: number) => void;
 }
 
-const METER_OPTIONS = [
-  '1/4',
-  '2/4',
-  '3/4',
-  '4/4',
-  '5/4',
-  '6/4',
-  '7/4',
-  '3/8',
-  '5/8',
-  '6/8',
-  '7/8',
-  '9/8',
-  '12/8',
-] as const;
 
 function parseMeterString(value: string): { numerator: number; denominator: number } {
   const [numStr, denStr] = value.split('/');

@@ -1,10 +1,4 @@
 // [役割] パルス列とアクセントから小節の区切りと拍子の時間表を推定する
-const EMPTY_RESULT = Object.freeze({
-  firstDownbeatIndex: -1,
-  bars: [],
-  segments: [],
-  score: 0,
-});
 const DEFAULT_LENGTHS = Object.freeze({
   8: [2, 4, 5, 6, 7, 8, 9, 10, 12],
   4: [2, 3, 4, 5, 6, 7],

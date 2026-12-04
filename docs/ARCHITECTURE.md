@@ -51,32 +51,49 @@ flowchart LR
 
 ## 3. 解析ジョブの流れ（サーバー）
 
+`worker.mjs` が上から順に呼びます。各段は前の段の出力だけを受け取ります（部品の詳しい入出力は9章）。
+
 ```mermaid
 flowchart TD
-  W["worker.mjs"] --> AI["analysis-inputs.mjs<br/>どの音源を使うか"]
+  W["worker.mjs<br/>ジョブを1件ずつ処理"] --> AI["analysis-inputs.mjs<br/>使う音源を選ぶ"]
   W -->|"ffprobe"| META["曲の長さ・サンプルレート"]
-  W --> AE["audio-envelope.mjs<br/>10msと0.5msのエネルギー列"]
-  AE --> RA["rhythm-analysis.mjs<br/>オンセット → テンポ候補"]
-  RA --> TM["tempo-map.mjs<br/>テンポ変化の大まかな区間"]
-  RA --> BT["beat-timing.mjs<br/>オンセット補正・拍の当てはめ<br/>ノリの分離・10秒の厳格判定<br/>テンポ変化の当てはめ"]
-  BT --> STATS["stats.mjs"]
-  RA -.->|"当てはめ失敗時の予備"| VBG["variable-beat-grid.mjs"]
-  W --> CC["chord-candidates.mjs<br/>音源 → コード候補"]
-  CC --> CE["chord-estimation.mjs"]
-  RA -->|"song.rhythm"| SAVE["store.mjs に保存"]
-  CC -->|"song.chordCandidates"| SAVE
+  W --> AE["audio-envelope.mjs<br/>10msと0.5msのエネルギー列<br/>（全体・高音域・低音域・各ステム）"]
+  W -.->|"オンのときだけ"| AS["auto-stems.mjs<br/>自動ステム分離のつなぎ役"]
+  AS --> SEP["stem-separation.mjs<br/>Demucs を子プロセスで実行"]
+  AS -->|"分けた各パートも解析の材料に"| AE
+  AE --> RA["rhythm-analysis.mjs<br/>オンセット → テンポ候補 → 拍の階層"]
+  RA --> BT["beat-timing.mjs<br/>拍の当てはめ・ノリ・10秒判定"]
+  RA --> TO["tempo-octave.mjs / tempo-map.mjs<br/>テンポ変化の区間"]
+  W --> CC["chord-candidates.mjs<br/>コード候補（PCMも作る）"]
+  CC -->|"PCM"| MA["meter-analysis.mjs<br/>8分の拍 → 小節の頭らしさ"]
+  RA -->|"song.rhythm"| MA
+  MA --> PT["pulse-tracker.mjs<br/>ゆるやかなテンポ変化に追従"]
+  MA --> BF["beat-features.mjs<br/>アクセント（低音・和音・アタック）"]
+  MA --> MM["meter-map.mjs<br/>小節の区切りと拍子（動的計画法）"]
+  W --> CT["contracts.mjs<br/>保存する形をチェック"]
+  CT -->|"問題があれば警告に"| SAVE["store.mjs に保存"]
 ```
 
 ## 4. 解析結果のつなぎ目（サーバーが保存する形 → 画面が読む関数）
 
-| サーバーが保存する項目 | 作るファイル | 画面で読む関数 |
-|---|---|---|
-| `song.rhythm.tempo.bpm` ・ `phaseOffsetSec` | `rhythm-analysis.mjs` / `beat-timing.mjs` | `normalizeServerRhythm`（`lib/rhythm.ts`）が拍グリッドを作り直す |
-| `song.rhythm.tenSecondWindows` | `beat-timing.mjs` の `validateTimingWindows` | そのまま表示。手動補正後は `lib/timing-windows.ts` が同じ計算をやり直す（一致はテストで保証） |
-| `song.rhythm.timing`（基準の音源・ノリ・基準のオンセット） | `beat-timing.mjs` の `fitGridWithAnchor` | `parseTimingSummary`（`lib/rhythm.ts`） |
-| `song.rhythm.tempoMap` ・ `variableBeatGrid` | `beat-timing.mjs` の `fitVariableGrid` | `parseVariableBeatGrid`（`lib/rhythm.ts`）→ 練習プレイヤーの「テンポ追従」 |
-| `song.chordCandidates` | `chord-candidates.mjs` | `mergeRestoredSong` / `applyAnalyzedSong`（`lib/song-sync.ts`）→ 歌詞・セクションタブの候補 |
-| `song.audioMeta` | `worker.mjs` | `mergeRestoredSong` / `applyAnalyzedSong` |
+保存する形は `server/contracts.mjs` に1か所で決めてあります。ワーカーは毎回これでチェックして、形が崩れていたら「内部チェック：…」という警告を出します。
+
+| サーバーが保存する項目 | 作るファイル | 形のチェック | 画面で読む関数 |
+|---|---|---|---|
+| `song.rhythm.tempo.bpm` ・ `phaseOffsetSec` ・ `beatGrid` | `rhythm-analysis.mjs` / `beat-timing.mjs` | `checkRhythm` | `normalizeServerRhythm`（`lib/rhythm.ts`） |
+| `song.rhythm.tenSecondWindows` | `beat-timing.mjs` の `validateTimingWindows` | `checkRhythm` | そのまま表示。手動補正後は `lib/timing-windows.ts` が同じ計算をやり直す（一致はテストで保証） |
+| `song.rhythm.timing`（基準の音源・ノリ・基準のオンセット） | `beat-timing.mjs` の `fitGridWithAnchor` | `checkRhythm` | `parseTimingSummary`（`lib/rhythm.ts`） |
+| `song.rhythm.tempoMap` ・ `variableBeatGrid` | `beat-timing.mjs` の `fitVariableGrid` | — | `parseVariableBeatGrid`（`lib/rhythm.ts`）→「テンポ追従」 |
+| `song.rhythm.meterMap`（拍子の時間表） | `meter-analysis.mjs` の `analyzeMeterAndTempo` | `checkMeterMap` | `normalizeServerRhythm` → `timelineFromAnalysis`（`lib/timeline.ts`） |
+| `song.rhythm.tempoTimeline`（テンポの時間表） | 同上 | `checkTempoTimeline` | 同上 |
+| `song.manualTimeline`（手で直した時間表） | 画面が `PATCH` で保存 | `validManualTimeline`（`routes/songs.mjs`） | `activeTimeline` → `timelineBeats`（`lib/timeline.ts`）→ クリック |
+| `song.autoStems`（自動分離したステム） | `auto-stems.mjs` | `checkAutoStem` | `usableAutoStems`（`lib/song-sync.ts`）→ `usePlayback` のステム再生 |
+| `song.chordCandidates` | `chord-candidates.mjs` | — | `mergeRestoredSong` / `applyAnalyzedSong`（`lib/song-sync.ts`） |
+| `song.audioMeta`（警告もここ） | `worker.mjs` | — | `mergeRestoredSong` / `applyAnalyzedSong` |
+
+**拍子の一覧は1つだけです。** `server/contracts.mjs` の `ALLOWED_METERS` と `src/lib/meters.ts` の `METER_OPTIONS` は同じ内容で、自動推定が出す拍子もすべてこの中に入ります（`server/test/contracts.test.mjs` で保証）。
+
+**サーバーから画面までの通しテスト**：`server/test/contracts.test.mjs` が「合成曲 → サーバーの解析 → 形チェック → 画面側の読み取り → クリック用の拍」を1本で流します。どこかのつなぎ目を変えて形が合わなくなると、ここで落ちます。
 
 ## 5. 画面の組み立て
 
@@ -106,6 +123,8 @@ flowchart TD
 - クリックは `hooks/usePlayback.ts` が25msごとに、0.12秒先までの拍を **AudioContext の時計で予約**します（予約の計算は `lib/click-scheduler.ts`）。
 - 再生位置は `<audio>` から直接読み、時計を補間し、直近1秒の値をならして使います。位置と時計が3回続けて合うまで予約しません。
 - カウントインは**プリロール**です。曲を聞こえない音量で少し前から流し、その曲の実際の拍でカウントを鳴らして、選んだ位置で音を出します。
+- **ステム再生**：ステムは本体の `<audio>` の位置に追いかけて鳴らします。250msごとにずれを測り、6ms以内なら何もしない、50ms以内なら再生速度を最大±3%変えて寄せる、それより大きければ位置を飛ばします（`lib/stem-sync.ts` の `stemCorrection`）。ステムで鳴らしている間、本体は聞こえない音量で時計役だけを続けます。
+- **クリックの元**は、優先順に「手で直した時間表 → テンポ追従（オンのとき）→ 一定テンポの拍」です（`App.tsx` の `clickRhythm`）。
 
 ## 7. 公開するときに渡すもの（環境変数）
 
@@ -117,6 +136,8 @@ flowchart TD
 | `MANUS_API_URL` ・ `MANUS_API_KEY` | ○（音源を残すなら） | Manus Private Storage |
 | `PULSEROOM_TRUST_PROXY` | 推奨 | `1`（HTTPSのプロキシの後ろで動くとき） |
 | `PULSEROOM_SESSION_TTL_DAYS` | 任意 | ログインの有効日数（初期値30） |
+| `PULSEROOM_STEM_SEPARATION` | 任意 | `demucs` で自動ステム分離をオン（Docker の `--build-arg STEM_SEPARATION=demucs` で自動設定） |
+| `PULSEROOM_DEMUCS_MODEL` | 任意 | `htdemucs`（初期値）または `htdemucs_6s`（ギター・ピアノも分ける） |
 
 `PULSEROOM_ENV=production` ・ `PULSEROOM_SAME_ORIGIN=1` ・ ポート ・ 画面の置き場所は `Dockerfile` に書いてあるので、渡す必要はありません。足りない設定があると、サーバーは理由を表示して起動しません（`server/config.mjs` の `productionProblems`）。
 
@@ -127,3 +148,38 @@ flowchart TD
 1. 1行目に `// [役割] …` を書く（ないとテストが失敗します）。
 2. `node scripts/file-map.mjs` で [FILE_MAP.md](FILE_MAP.md) を作り直す。
 3. サーバーのAPIを足したら、2章の表と `src/lib/api.ts` を合わせる。
+
+## 9. 部品カタログ（受け取るもの・返すもの・呼ぶ側・テスト）
+
+つなぐときは、この表の「受け取るもの」をそろえて呼び、「返すもの」を次の部品に渡すだけです。時刻はすべて**秒（小数点以下6桁まで）**、BPMは**1分あたりの拍数**です。
+
+### サーバー（解析）
+
+| 部品（ファイル → 関数） | 受け取るもの | 返すもの | 呼ぶ側 | テスト |
+|---|---|---|---|---|
+| `audio-envelope.mjs` → `decodeAudioEnvelope(path, opts)` | 音源ファイル、`{ sampleRate:48000, frameSamples:480, fineHopSamples:24, filter? }` | `{ envelope:[{rms,peak}], frameSec, fine, fineHopSec, durationSec }` | `worker.mjs` / `auto-stems.mjs` | `audio-envelope.test.mjs` |
+| `rhythm-analysis.mjs` → `analyzeRhythmSources(sources, durationSec, { sampleRate })` | `[{ label, envelope, frameSec, fine, fineHopSec }]`（label は `main` / `band_high` / `band_low` / パート名） | `song.rhythm` の本体（tempo・phaseOffsetSec・beatGrid・timing・tenSecondWindows・tempoMap・variableBeatGrid） | `worker.mjs` | `rhythm-analysis.test.mjs` ・ `beat-level.test.mjs` |
+| `rhythm-analysis.mjs` → `chooseBeatLevel(candidates, onsets)` | テンポ候補 `[{ bpm, confidence }]`、オンセット `[{ timeSec, strength }]` | 選んだ候補（拍の階層：162か108か、200か100か） | `analyzeRhythmSources` | `beat-level.test.mjs` |
+| `meter-analysis.mjs` → `analyzeMeterAndTempo(pcm, sampleRate, rhythm, durationSec)` | モノラルPCM（`decodeAudioPcm`）、上の `rhythm` | `{ meterMap, tempoTimeline }`（形は `contracts.mjs`）。材料が足りなければ `null` | `worker.mjs` | `meter-map.test.mjs` ・ `contracts.test.mjs` |
+| `meter-map.mjs` → `estimateMeterMap(pulses, opts)` | `[{ timeSec, accent }]`（8分ごと）、`{ pulseUnit:8, beatParity?, offbeatPenalty? }` | `{ firstDownbeatIndex, bars:[{ startIndex, length, startSec, endSec }], segments }` | `analyzeMeterAndTempo` | `meter-map.test.mjs` |
+| `auto-stems.mjs` → `runAutoStems(args)` | `{ mainPath, config, uploadedParts, decode, save?, discard?, separate? }` | `{ sources, summary, stored, warnings }`。例外は投げない | `worker.mjs` | `auto-stems.test.mjs` |
+| `stem-separation.mjs` → `separateStems(path, config)` | 音源ファイル、`stemSeparationConfig()` の値 | `{ model, dir, stems:[{ part, path }], cleanup }` | `runAutoStems` | `stem-separation.test.mjs` |
+| `contracts.mjs` → `checkRhythm(rhythm, durationSec)` ほか | 保存する直前の値 | 問題の一覧（日本語、空なら合格） | `worker.mjs` ・ テスト | `contracts.test.mjs` |
+
+### 画面（計算）
+
+| 部品（ファイル → 関数） | 受け取るもの | 返すもの | 呼ぶ側 | テスト |
+|---|---|---|---|---|
+| `lib/rhythm.ts` → `normalizeServerRhythm(raw, fallback, duration?)` | サーバーの `song.rhythm` | 画面用の `RhythmAnalysis`（拍グリッドを作り直す。meterMap・tempoTimeline もここで読む） | `lib/song-sync.ts` | `contracts.test.mjs` |
+| `lib/timeline.ts` → `timelineFromAnalysis(rhythm)` | 上の `RhythmAnalysis` | `{ meterRows, tempoRows, firstDownbeatSec }`（自動推定の表） | `App.tsx` | `contracts.test.mjs` |
+| `lib/timeline.ts` → `activeTimeline(manual, auto)` | `song.manualTimeline`、自動推定の表 | 使う表（手で直した表があればそちら）と `manual` フラグ | `App.tsx` | `contracts.test.mjs` |
+| `lib/timeline.ts` → `timelineBeats(rows, durationSec, sampleRate)` | 使う表 | クリック用の拍 `BeatMarker[]`（`beatInBar` は0始まり） | `App.tsx` の `clickRhythm` | `timeline-grid.test.mjs` ・ `contracts.test.mjs` |
+| `lib/song-sync.ts` → `usableAutoStems(song, mainAudioId)` | サーバーの曲データ、今の本体音源のID | 鳴らしてよい自動ステム（今の本体から作られ、アップロード済みでないパート） | `hooks/useApiSync.ts` | `contracts.test.mjs`（形） |
+| `lib/stem-sync.ts` → `stemCorrection(driftSec, tempo)` | ステムのずれ（秒、+は先行）、再生速度 | `{ seekToMain, playbackRate }` | `hooks/usePlayback.ts` | `stem-sync.test.mjs` |
+| `lib/click-scheduler.ts` | 拍の列・再生位置 | クリックを鳴らす予定 | `hooks/usePlayback.ts` | `click-scheduler.test.mjs` |
+
+### つなぎ方の確認手順
+
+1. `npm run test:api` がすべて合格すること（つなぎ目の通しテストを含む）
+2. 部品を差し替えたら、その部品の「返すもの」が `server/contracts.mjs` の形のままかを `contracts.test.mjs` で確かめる
+3. 本番の解析で「内部チェック：…」という警告が出たら、そこに書かれた項目のつなぎ目が崩れている
