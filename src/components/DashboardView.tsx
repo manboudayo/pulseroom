@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { AppView } from "../domain/app-state";
 import type { RhythmAnalysis, SelectableStemPart, SongProject, TrackAsset } from "../domain/music";
 import { assetKindLabel, selectableStemParts, statusLabel } from "../lib/lyrics";
 import { formatBpm, formatBytes } from "../lib/rhythm";
@@ -25,7 +26,7 @@ interface DashboardViewProps {
   onToggleStemPart: (part: SelectableStemPart) => void;
   onConfirmInstruments: () => void;
   onStartAnalysis: () => void;
-  onNavigate: (view: "dashboard" | "analysis" | "practice" | "lyrics") => void;
+  onNavigate: (view: AppView) => void;
 }
 
 export function DashboardView({

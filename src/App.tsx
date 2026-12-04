@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnalysisView } from "./components/AnalysisView";
+import { AuthGate } from "./components/AuthGate";
 import { DashboardView } from "./components/DashboardView";
 import { LyricsView } from "./components/LyricsView";
 import { PracticeView } from "./components/PracticeView";
+import { TopBar } from "./components/TopBar";
+import type { ApiStatus, AppView } from "./domain/app-state";
 import type {
   AssetKind,
   ManualRhythmOverrides,
@@ -13,17 +16,26 @@ import type {
 } from "./domain/music";
 import { restoreProject, toPersistableProject } from "./domain/project-storage";
 import {
-  API_BASE_URL,
   alignLyricsOnServer,
-  apiHeaders,
+  createSongOnServer,
   deleteAssetOnServer,
-  describeHttpError,
+  fetchApiHealth,
   fetchAssetSignedUrl,
+  fetchJobOnServer,
   fetchSongById,
+  importYouTubeOnServer,
+  listSongsOnServer,
+  loginOnServer,
+  patchSongOnServer,
+  requestAnalysisOnServer,
   retryJobOnServer,
+  uploadAssetToServer,
 } from "./lib/api";
-import { makeInitialProject, parseLyrics, statusLabel } from "./lib/lyrics";
-import { applyManualRhythmOverrides, formatBpm, normalizeServerRhythm } from "./lib/rhythm";
+import { assetKindForFile, makeInitialProject, parseLyrics } from "./lib/lyrics";
+import { applyManualRhythmOverrides, jobStatusToRhythmStatus, normalizeServerRhythm } from "./lib/rhythm";
+import { useMicrophoneMonitor } from "./hooks/useMicrophoneMonitor";
+import { usePracticeShortcuts } from "./hooks/usePracticeShortcuts";
+import { getSharedAudioContext } from "./lib/audio-context";
 import { useViewportLayout } from "./lib/viewport";
 
 type PendingUpload = { localId: string; file: File; kind: AssetKind; part?: SelectableStemPart };
@@ -54,7 +66,7 @@ export default function App() {
     }
   });
 
-  const [apiStatus, setApiStatus] = useState<"offline" | "connected" | "auth-required">("offline");
+  const [apiStatus, setApiStatus] = useState<ApiStatus>("offline");
   const [authToken, setAuthToken] = useState<string | null>(() => localStorage.getItem(AUTH_TOKEN_KEY));
   const [authEmail, setAuthEmail] = useState("");
   const [authCode, setAuthCode] = useState("");
@@ -78,7 +90,7 @@ export default function App() {
   const [pendingUploadVersion, setPendingUploadVersion] = useState(0);
   const uploadInFlightRef = useRef(false);
 
-  const [view, setView] = useState<"dashboard" | "analysis" | "practice" | "lyrics">("dashboard");
+  const [view, setView] = useState<AppView>("dashboard");
   const [clickEnabled, setClickEnabled] = useState(true);
   const [clickVolume, setClickVolume] = useState(0.28);
   const [countInBeats, setCountInBeats] = useState<0 | 4 | 8>(4);
@@ -117,8 +129,6 @@ export default function App() {
     ],
   );
   const [instrumentConfirmed, setInstrumentConfirmed] = useState(project.instrumentConfirmationStatus === "confirmed");
-  const [micStatus, setMicStatus] = useState<"off" | "requesting" | "ready" | "error">("off");
-  const [micLevel, setMicLevel] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlayingDemo, setIsPlayingDemo] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -126,9 +136,7 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const stemAudioRef = useRef<Record<string, HTMLAudioElement>>({});
   const audioContextRef = useRef<AudioContext | null>(null);
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const micAnalyserRef = useRef<AnalyserNode | null>(null);
-  const micFrameRef = useRef<number | null>(null);
+  const { micStatus, micLevel, startMicrophone, stopMicrophone } = useMicrophoneMonitor(audioContextRef);
   const lastBeatRef = useRef(-1);
   const practiceTouchStartRef = useRef<number | null>(null);
 
@@ -254,9 +262,7 @@ export default function App() {
     const timer = window.setTimeout(() => {
       const syncToApi = async () => {
         try {
-          const healthResponse = await fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal });
-          if (!healthResponse.ok) throw new Error("API unavailable");
-          const health = (await healthResponse.json()) as { auth?: string };
+          const health = await fetchApiHealth(controller.signal);
           if (health.auth === "allowlist" && !authToken) {
             if (!cancelled) setApiStatus("auth-required");
             return;
@@ -268,36 +274,20 @@ export default function App() {
           };
 
           if (!apiSongIdRef.current) {
-            const listResponse = await fetch(`${API_BASE_URL}/api/songs`, {
-              headers: apiHeaders(authToken),
-              signal: controller.signal,
-            });
-            if (listResponse.status === 401) {
+            const listed = await listSongsOnServer(authToken, controller.signal);
+            if (listed.status === 401) {
               if (!cancelled) setApiStatus("auth-required");
               return;
             }
-            if (listResponse.ok) {
-              const listed = (await listResponse.json()) as { songs?: Array<{ id?: string; clientProjectId?: string | null }> };
-              const existing = listed.songs?.find((song) => song.clientProjectId === clientProjectIdRef.current);
-              if (existing?.id) apiSongIdRef.current = existing.id;
-            }
+            const existing = listed.songs?.find((song) => song.clientProjectId === clientProjectIdRef.current);
+            if (existing?.id) apiSongIdRef.current = existing.id;
           }
 
           if (!apiSongIdRef.current) {
             if (!apiCreateInFlightRef.current) {
-              apiCreateInFlightRef.current = fetch(`${API_BASE_URL}/api/songs`, {
-                method: "POST",
-                headers: apiHeaders(authToken, true),
-                body: JSON.stringify(payload),
-              })
-                .then(async (createdResponse) => {
-                  if (!createdResponse.ok) throw new Error("API create failed");
-                  const created = (await createdResponse.json()) as { song?: { id?: string } };
-                  return created.song?.id ?? null;
-                })
-                .finally(() => {
-                  apiCreateInFlightRef.current = null;
-                });
+              apiCreateInFlightRef.current = createSongOnServer(payload, authToken).finally(() => {
+                apiCreateInFlightRef.current = null;
+              });
             }
             const createdId = await apiCreateInFlightRef.current;
             if (createdId && !cancelled) {
@@ -312,24 +302,19 @@ export default function App() {
               restoredSongIdRef.current = apiSongIdRef.current;
               await restoreFromServer(apiSongIdRef.current, authToken, controller.signal);
             }
-            const patchResponse = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}`, {
-              method: "PATCH",
-              headers: apiHeaders(authToken, true),
-              body: JSON.stringify(payload),
-              signal: controller.signal,
-            });
-            if (patchResponse.status === 401) {
+            const patchStatus = await patchSongOnServer(apiSongIdRef.current, payload, authToken, controller.signal);
+            if (patchStatus === 401) {
               if (!cancelled) setApiStatus("auth-required");
               return;
             }
-            if (patchResponse.status === 404) {
+            if (patchStatus === 404) {
               // Saved ID no longer exists on server; clear and recreate on next sync
               localStorage.removeItem(API_SONG_ID_KEY);
               apiSongIdRef.current = null;
               restoredSongIdRef.current = null;
               throw new Error("Song not found on server");
             }
-            if (!patchResponse.ok) throw new Error("API sync failed");
+            if (patchStatus < 200 || patchStatus >= 300) throw new Error("API sync failed");
           }
 
           if (!cancelled) {
@@ -358,23 +343,9 @@ export default function App() {
     let timer: number | undefined;
     const poll = async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/jobs/${project.analysisJobId}`, {
-          headers: apiHeaders(authToken),
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error("analysis job unavailable");
-        const body = (await response.json()) as { job?: { status?: string; progress?: number; error?: string | null; stage?: string } };
-        const status = body.job?.status;
-        const rhythmStatus =
-          status === "queued"
-            ? "queued"
-            : status === "running"
-              ? "analyzing"
-              : status === "succeeded"
-                ? "needs_review"
-                : status === "failed" || status === "superseded"
-                  ? "failed"
-                  : null;
+        const job = await fetchJobOnServer(project.analysisJobId!, authToken, controller.signal);
+        const status = job?.status;
+        const rhythmStatus = jobStatusToRhythmStatus(status);
         setProject((current) => ({
           ...current,
           rhythm: rhythmStatus
@@ -383,8 +354,8 @@ export default function App() {
                 status: rhythmStatus,
                 note:
                   status === "failed"
-                    ? `解析に失敗しました: ${body.job?.error ?? "unknown_error"}`
-                    : `API解析ジョブ ${body.job?.progress ?? 0}% (${body.job?.stage ?? status ?? ""})`,
+                    ? `解析に失敗しました: ${job?.error ?? "unknown_error"}`
+                    : `API解析ジョブ ${job?.progress ?? 0}% (${job?.stage ?? status ?? ""})`,
               }
             : current.rhythm,
           updatedAt: new Date().toISOString(),
@@ -428,26 +399,12 @@ export default function App() {
       const failed: PendingUpload[] = [];
       for (const item of queued) {
         try {
-          const headers = {
-            ...apiHeaders(authToken),
-            "content-type": item.file.type || "application/octet-stream",
-            "x-asset-kind": item.kind,
-            "x-file-name": encodeURIComponent(item.file.name),
-            ...(item.part ? { "x-stem-part": item.part } : {}),
-          };
-          const response = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}/assets`, {
-            method: "POST",
-            headers,
-            body: item.file,
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            const errBody = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
-            setApiNotice(describeHttpError(response.status, errBody));
+          const result = await uploadAssetToServer(apiSongIdRef.current!, item, authToken, controller.signal);
+          if (!result.ok) {
+            setApiNotice(result.error);
             throw new Error("asset upload failed");
           }
-          const body = (await response.json()) as { asset?: TrackAsset & { part?: SelectableStemPart } };
-          const uploadedAsset = body.asset;
+          const uploadedAsset = result.asset;
           if (!uploadedAsset?.id) throw new Error("asset response invalid");
           const playbackUrl = await fetchAssetSignedUrl(apiSongIdRef.current!, uploadedAsset.id, authToken, controller.signal);
           const part = item.part;
@@ -498,21 +455,9 @@ export default function App() {
     setAuthBusy(true);
     setAuthError("");
     try {
-      const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
-        method: "POST",
-        headers: apiHeaders(null, true),
-        body: JSON.stringify({ email: authEmail, code: authCode }),
-      });
-      const body = (await response.json()) as { token?: string; error?: string };
-      if (!response.ok || !body.token) {
-        throw new Error(
-          body.error === "invalid_login"
-            ? "メールアドレスまたはログインコードが違います。"
-            : describeHttpError(response.status, body),
-        );
-      }
-      localStorage.setItem(AUTH_TOKEN_KEY, body.token);
-      setAuthToken(body.token);
+      const token = await loginOnServer(authEmail, authCode);
+      localStorage.setItem(AUTH_TOKEN_KEY, token);
+      setAuthToken(token);
       setApiStatus("offline");
       setAuthCode("");
     } catch (error) {
@@ -560,59 +505,6 @@ export default function App() {
     return sortedCodes.find((code) => code.startSec !== null && code.startSec > currentTime);
   }, [activeCodeIndex, sortedCodes, currentTime]);
 
-  // Microphone monitor
-  const stopMicrophone = () => {
-    if (micFrameRef.current !== null) cancelAnimationFrame(micFrameRef.current);
-    micFrameRef.current = null;
-    micStreamRef.current?.getTracks().forEach((track) => track.stop());
-    micStreamRef.current = null;
-    micAnalyserRef.current = null;
-    setMicLevel(0);
-    setMicStatus("off");
-  };
-
-  const startMicrophone = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setMicStatus("error");
-      return;
-    }
-    setMicStatus("requesting");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
-      const AudioContextClass =
-        window.AudioContext ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioContextClass) throw new Error("AudioContext unavailable");
-      const context = audioContextRef.current ?? new AudioContextClass();
-      audioContextRef.current = context;
-      await context.resume();
-      const source = context.createMediaStreamSource(stream);
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 1024;
-      source.connect(analyser);
-      micStreamRef.current = stream;
-      micAnalyserRef.current = analyser;
-      setMicStatus("ready");
-      const data = new Uint8Array(analyser.fftSize);
-      const sample = () => {
-        analyser.getByteTimeDomainData(data);
-        let sum = 0;
-        for (const value of data) {
-          const centered = (value - 128) / 128;
-          sum += centered * centered;
-        }
-        setMicLevel(Math.min(1, Math.sqrt(sum / data.length) * 3));
-        micFrameRef.current = requestAnimationFrame(sample);
-      };
-      sample();
-    } catch {
-      stopMicrophone();
-      setMicStatus("error");
-    }
-  };
-
-  useEffect(() => () => stopMicrophone(), []);
 
   // Stem audio elements sync (URL, volume, mute, playbackRate)
   useEffect(() => {
@@ -653,11 +545,8 @@ export default function App() {
 
   const playClickTone = (accent: boolean) => {
     if (!clickEnabled || clickVolume <= 0) return;
-    const AudioContextClass =
-      window.AudioContext ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) return;
-    const context = audioContextRef.current ?? new AudioContextClass();
-    audioContextRef.current = context;
+    const context = getSharedAudioContext(audioContextRef);
+    if (!context) return;
     if (context.state === "suspended") void context.resume();
     const oscillator = context.createOscillator();
     const gain = context.createGain();
@@ -774,37 +663,20 @@ export default function App() {
     });
   };
 
-  // Keyboard shortcuts for PC / external keyboard on iPad in practice view
-  useEffect(() => {
-    if (view !== "practice") return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      if (event.code === "Space") {
-        event.preventDefault();
-        togglePlayback();
-      } else if (event.code === "ArrowLeft") {
-        event.preventDefault();
-        seekTo(currentTime - 5);
-      } else if (event.code === "ArrowRight") {
-        event.preventDefault();
-        seekTo(currentTime + 5);
-      } else if (event.key.toLowerCase() === "l") {
-        event.preventDefault();
-        viewport.setOrientationMode(viewport.effectiveOrientation === "landscape" ? "portrait" : "landscape");
-      } else if (event.key.toLowerCase() === "c") {
-        event.preventDefault();
-        setClickEnabled((v) => !v);
-      } else if (event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        setSettingsOpen((v) => !v);
-      } else if (event.code === "Escape") {
-        setSettingsOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, currentTime, viewport.effectiveOrientation, isPlayingDemo, countInActive, countInBeats]);
+  usePracticeShortcuts(view === "practice", {
+    togglePlayback,
+    seekBy: (deltaSec) => seekTo(currentTime + deltaSec),
+    toggleOrientation: () =>
+      viewport.setOrientationMode(viewport.effectiveOrientation === "landscape" ? "portrait" : "landscape"),
+    toggleClick: () => setClickEnabled((v) => !v),
+    toggleSettings: () => setSettingsOpen((v) => !v),
+    closeSettings: () => setSettingsOpen(false),
+  });
+
+  const queueUpload = (item: PendingUpload) => {
+    pendingUploadsRef.current.push(item);
+    setPendingUploadVersion((value) => value + 1);
+  };
 
   const importAudio = (file: File) => {
     const localUrl = URL.createObjectURL(file);
@@ -818,8 +690,7 @@ export default function App() {
     };
     setAudioUrl(localUrl);
     setApiNotice("");
-    pendingUploadsRef.current.push({ localId: asset.id, file, kind: "audio" });
-    setPendingUploadVersion((value) => value + 1);
+    queueUpload({ localId: asset.id, file, kind: "audio" });
     updateProject({
       title: file.name.replace(/\.[^.]+$/, ""),
       sourceAssetId: asset.id,
@@ -830,13 +701,7 @@ export default function App() {
 
   const importAttachment = (file: File) => {
     const localUrl = URL.createObjectURL(file);
-    const kind: AssetKind = file.type.startsWith("image/")
-      ? "image"
-      : file.name.endsWith(".json")
-        ? "analysis"
-        : file.name.endsWith(".txt") || file.name.endsWith(".md")
-          ? "lyrics"
-          : "other";
+    const kind = assetKindForFile(file);
     const asset: TrackAsset = {
       id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: file.name,
@@ -848,8 +713,7 @@ export default function App() {
     if (kind === "image") {
       setAssetPreviewUrls((prev) => ({ ...prev, [asset.id]: localUrl }));
     }
-    pendingUploadsRef.current.push({ localId: asset.id, file, kind });
-    setPendingUploadVersion((value) => value + 1);
+    queueUpload({ localId: asset.id, file, kind });
     updateProject({ assets: [...project.assets, asset] });
   };
 
@@ -865,8 +729,7 @@ export default function App() {
       localUrl,
     };
     setStemUrls((prev) => ({ ...prev, [part]: localUrl }));
-    pendingUploadsRef.current.push({ localId: stem.id, file, kind: "audio", part });
-    setPendingUploadVersion((value) => value + 1);
+    queueUpload({ localId: stem.id, file, kind: "audio", part });
     updateProject({ stems: [stem, ...project.stems.filter((item) => item.part !== part)] });
   };
 
@@ -918,33 +781,13 @@ export default function App() {
     setYoutubeError("");
     setApiNotice("");
     try {
-      const response = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}/youtube`, {
-        method: "POST",
-        headers: apiHeaders(authToken, true),
-        body: JSON.stringify({ url: rawUrl }),
-      });
-      const body = (await response.json()) as {
-        error?: string;
-        message?: string;
-        asset?: TrackAsset;
-        song?: { title?: string; artist?: string; youtubeUrl?: string; durationSec?: number };
-      };
-      if (!response.ok || !body.asset?.id) {
-        throw new Error(describeHttpError(response.status, body));
-      }
+      const body = await importYouTubeOnServer(apiSongIdRef.current, rawUrl, authToken);
       const playbackUrl = await fetchAssetSignedUrl(apiSongIdRef.current, body.asset.id, authToken);
       if (playbackUrl) setAudioUrl(playbackUrl);
       const uploadedAsset: TrackAsset = { ...body.asset, localUrl: playbackUrl ?? undefined };
       let jobId: string | null = project.analysisJobId;
-      const analysisRes = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}/analysis`, {
-        method: "POST",
-        headers: apiHeaders(authToken, true),
-        body: "{}",
-      }).catch(() => null);
-      if (analysisRes?.ok) {
-        const analysisBody = (await analysisRes.json().catch(() => ({}))) as { job?: { id?: string } };
-        if (analysisBody.job?.id) jobId = analysisBody.job.id;
-      }
+      const analysis = await requestAnalysisOnServer(apiSongIdRef.current, authToken).catch(() => null);
+      if (analysis?.ok) jobId = analysis.jobId;
       updateProject({
         title: body.song?.title || project.title,
         artist: body.song?.artist || project.artist,
@@ -1091,21 +934,16 @@ export default function App() {
     setRetryError("");
     if (apiSongIdRef.current) {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/songs/${apiSongIdRef.current}/analysis`, {
-          method: "POST",
-          headers: apiHeaders(authToken, true),
-          body: "{}",
-        });
-        const body = (await response.json()) as { job?: { id?: string }; error?: string; message?: string };
-        if (response.ok && body.job?.id) {
+        const analysis = await requestAnalysisOnServer(apiSongIdRef.current, authToken);
+        if (analysis.ok) {
           updateProject({
-            analysisJobId: body.job.id,
+            analysisJobId: analysis.jobId,
             rhythm: { ...project.rhythm, status: "queued", note: "API解析ジョブを待機キューへ登録しました。" },
           });
           return;
         }
         updateProject({
-          rhythm: { ...project.rhythm, status: "failed", note: describeHttpError(response.status, body) },
+          rhythm: { ...project.rhythm, status: "failed", note: analysis.error },
         });
         return;
       } catch {
@@ -1159,80 +997,27 @@ export default function App() {
   return (
     <div className={`app-shell device-${viewport.deviceProfile} ${view === "practice" ? "practice-shell" : ""}`}>
       {apiStatus === "auth-required" && (
-        <div className="auth-gate">
-          <div className="auth-card">
-            <p className="kicker">PRIVATE WORKSPACE</p>
-            <h2>PulseRoom にログイン</h2>
-            <p className="muted">
-              許可されたメンバーだけが曲データと音源を保存・解析できます。ログインコードは英数字を含む文字列に対応しています。
-            </p>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void login();
-              }}
-            >
-              <label className="field-label">
-                メールアドレス
-                <input
-                  type="email"
-                  autoComplete="email"
-                  value={authEmail}
-                  onChange={(event) => setAuthEmail(event.target.value)}
-                  placeholder="member@example.com"
-                />
-              </label>
-              <label className="field-label">
-                ログインコード（英数字対応）
-                <input
-                  type="text"
-                  inputMode="text"
-                  autoComplete="one-time-code"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={authCode}
-                  onChange={(event) => setAuthCode(event.target.value)}
-                  placeholder="英数字のログインコードを入力"
-                />
-              </label>
-              {authError && <p className="error-text">{authError}</p>}
-              <button className="primary" type="submit" disabled={authBusy || !authEmail.trim() || !authCode.trim()}>
-                {authBusy ? "確認中…" : "ログイン"}
-              </button>
-            </form>
-          </div>
-        </div>
+        <AuthGate
+          email={authEmail}
+          code={authCode}
+          busy={authBusy}
+          error={authError}
+          onEmailChange={setAuthEmail}
+          onCodeChange={setAuthCode}
+          onSubmit={() => void login()}
+        />
       )}
 
       {view !== "practice" && (
-        <header className="topbar">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true" />
-            <div>
-              <strong>PulseRoom</strong>
-              <small>高精度クリック · 歌詞同期 · {viewport.deviceLabel}</small>
-            </div>
-          </div>
-          <nav className="nav" aria-label="画面切替">
-            <button className={view === "dashboard" ? "active" : ""} onClick={() => setView("dashboard")}>曲ワークスペース</button>
-            <button className={view === "analysis" ? "active" : ""} onClick={() => setView("analysis")}>解析と10秒検証</button>
-            <button onClick={() => setView("practice")}>練習プレイヤー</button>
-            <button className={view === "lyrics" ? "active" : ""} onClick={() => setView("lyrics")}>歌詞・セクション</button>
-          </nav>
-          <div className="song-pill">
-            <span>{formatBpm(effectiveRhythm.globalBpm)} BPM</span>
-            <span className={`pill-status ${effectiveRhythm.status}`}>{statusLabel(effectiveRhythm.status)}</span>
-            <span className={`pill-api ${apiStatus}`}>
-              {apiStatus === "connected" ? "API保存中" : apiStatus === "auth-required" ? "要ログイン" : "ローカル保存"}
-            </span>
-            {authToken && (
-              <button className="pill-logout" onClick={logout}>
-                ログアウト
-              </button>
-            )}
-          </div>
-        </header>
+        <TopBar
+          view={view}
+          deviceLabel={viewport.deviceLabel}
+          rhythm={effectiveRhythm}
+          apiStatus={apiStatus}
+          loggedIn={Boolean(authToken)}
+          onNavigate={setView}
+          onLogout={logout}
+        />
       )}
 
       <main className={view === "practice" ? "practice-main" : "main"}>
