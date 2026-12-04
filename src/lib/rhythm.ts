@@ -121,6 +121,27 @@ export function verifyTenSecondWindows(
  * Safely adapt server worker rhythm payloads (schema v1/v2) OR already-normalized
  * client RhythmAnalysis objects into a guaranteed valid RhythmAnalysis so the UI never crashes.
  */
+/** Converts server tempo-map segments into TempoPoints (segment start = tempo change point). */
+function parseServerTempoSegments(value: unknown, sampleRate: number): TempoPoint[] {
+  if (!Array.isArray(value)) return [];
+  const points: TempoPoint[] = [];
+  for (const segment of value) {
+    if (!isRecord(segment)) continue;
+    const startSec = Number(segment.startSec);
+    const bpm = Number(segment.bpm);
+    const confidence = Number(segment.confidence);
+    if (!Number.isFinite(startSec) || startSec < 0 || !Number.isFinite(bpm) || bpm <= 0) continue;
+    points.push({
+      timeSec: startSec,
+      sampleIndex: secondsToSamples(startSec, sampleRate),
+      bpm,
+      confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0,
+      source: "consensus",
+    });
+  }
+  return points.sort((a, b) => a.timeSec - b.timeSec);
+}
+
 export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, durationOverride?: number): RhythmAnalysis {
   if (!isRecord(raw)) return fallback;
 
@@ -169,6 +190,11 @@ export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, du
   const sourceLabels = Array.isArray(raw.sourceLabels) ? raw.sourceLabels.filter((s): s is string => typeof s === "string") : [];
   const algo = typeof raw.algorithmVersion === "string" ? raw.algorithmVersion : "server-analysis";
   const reason = typeof quality?.reason === "string" ? quality.reason : "";
+  const tempoMapObj = isRecord(raw.tempoMap) ? raw.tempoMap : null;
+  const serverTempoPoints = parseServerTempoSegments(tempoMapObj?.segments, sampleRate);
+  const tempoChangeNote = tempoMapObj?.isVariable === true && serverTempoPoints.length >= 2
+    ? ` テンポ変化の候補あり（${serverTempoPoints.map((p) => `${formatTime(p.timeSec)}〜 ${formatBpm(p.bpm)}`).join(" → ")} BPM）。クリックは一定テンポのままなので、区間ごとに確認してください。`
+    : "";
 
   return {
     sampleRate,
@@ -176,7 +202,9 @@ export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, du
     timeResolutionSec: 1 / sampleRate,
     globalBpm: serverBpm,
     meter,
-    tempoMap: [{ timeSec: 0, sampleIndex: 0, bpm: serverBpm, confidence: candidates[0]?.score ?? 0.5, source: "consensus" }],
+    tempoMap: serverTempoPoints.length > 0
+      ? serverTempoPoints
+      : [{ timeSec: 0, sampleIndex: 0, bpm: serverBpm, confidence: candidates[0]?.score ?? 0.5, source: "consensus" }],
     beatGrid,
     featureEvents,
     windows: tenSecondWindows,
@@ -186,7 +214,7 @@ export function normalizeServerRhythm(raw: unknown, fallback: RhythmAnalysis, du
     status: "needs_review",
     note: quality?.overall === "insufficient_evidence"
       ? `サーバー解析完了（証拠不足: ${reason || "オンセット不足"}）。手動BPM補正で確定できます。`
-      : `サーバー実音源解析（${algo} / ソース: ${sourceLabels.join(", ") || "main"}）。暫定候補のため10秒窓を確認し必要なら手動補正してください。`,
+      : `サーバー実音源解析（${algo} / ソース: ${sourceLabels.join(", ") || "main"}）。暫定候補のため10秒窓を確認し必要なら手動補正してください。${tempoChangeNote}`,
     phaseOffsetSec,
     candidates,
     sourceLabels,

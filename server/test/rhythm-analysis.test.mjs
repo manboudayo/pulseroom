@@ -63,7 +63,8 @@ test("rhythm result exposes a provisional candidate without claiming final analy
   assert.equal(result.tempo.status, "low_confidence");
   assert.ok(Math.abs(result.tempo.bpm - 127.35) < 0.2);
   assert.ok(result.beatGrid.beats.length > 10);
-  assert.equal(result.tempoMap.status, "not_implemented");
+  assert.notEqual(result.tempoMap.status, "ready");
+  assert.equal(result.tempoMap.isVariable, false);
   assert.equal(result.windowValidation.status, "not_implemented");
 });
 
@@ -167,4 +168,22 @@ test("withSongLock serializes concurrent tasks per song", async () => {
     }),
   ]);
   assert.deepEqual(order, ["start-1", "end-1", "start-2", "end-2"]);
+});
+
+test("tempo change is surfaced as a review-only tempo map without changing the constant beat grid", () => {
+  const frameSec = 0.01;
+  const envelope = [];
+  for (const [bpm, seconds] of [[100, 30], [140, 30]]) {
+    const period = 60 / bpm;
+    for (let i = 0; i < Math.floor(seconds / frameSec); i += 1) envelope.push((i * frameSec) % period < frameSec * 2 ? 1 : 0);
+  }
+  const result = analyzeRhythmSources([{ label: "main", frameSec, envelope }], 60);
+  assert.equal(result.tempoMap.status, "variable_tempo_requires_user_review");
+  assert.equal(result.tempoMap.isVariable, true);
+  assert.equal(result.tempoMap.segments.length, 2);
+  assert.ok(Math.abs(result.tempoMap.segments[0].bpm - 100) < 1);
+  assert.ok(Math.abs(result.tempoMap.segments[1].bpm - 140) < 1);
+  assert.ok(Math.abs(result.tempoMap.segments[0].endSec - 30) < 4);
+  assert.notEqual(result.quality.overall, "ready");
+  assert.equal(result.beatGrid.bpm, result.tempo.bpm);
 });

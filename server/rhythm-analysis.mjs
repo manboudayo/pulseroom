@@ -3,6 +3,7 @@
 // fractional BPM candidates with parabolic lag refinement, phase alignment, and
 // 10-second verification windows without falsely claiming final certainty when
 // frame resolution or evidence is insufficient.
+import { buildTempoMap } from "./tempo-map.mjs";
 
 function finite(value, fallback = 0) {
   return Number.isFinite(value) ? value : fallback;
@@ -485,7 +486,7 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
     quality: { overall: qualityOverall, reason: qualityReason },
     tempo: { status: qualityOverall, bpm: finalBpm, selectedBpm: finalBpm, candidates: refinedCandidates },
     beatGrid: { status: qualityOverall, source: "onset_consensus_candidate", bpm: finalBpm, offsetSec: phaseOffsetSec, beats },
-    tempoMap: { status: "not_implemented", segments: [{ startSec: 0, endSec: Number(durationSec), bpm: finalBpm, confidence: selected.score }] },
+    tempoMap: tempoMapResult(consensusOnsets, finalBpm, Number(durationSec), selected.score, qualityOverall),
     windowValidation: { status: "not_implemented", windows: legacyWindows },
     featureEvents: perSourceOnsets.slice(0, 2000),
     consensusOnsets: consensusOnsets.slice(0, 1000),
@@ -495,6 +496,31 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
     overallMaxDeviationMs: overallMaxDeviationMs === null ? null : Number(overallMaxDeviationMs.toFixed(3)),
     driftMs,
     sourceLabels: usable.map((s) => s.label || "main"),
+  };
+}
+
+/**
+ * Provisional tempo-change candidates from consensus onsets. The beat grid stays constant-tempo;
+ * a variable result is surfaced for user review only and never marks the analysis as final.
+ */
+function tempoMapResult(consensusOnsets, finalBpm, durationSec, score, qualityOverall) {
+  const { segments, isVariable } = buildTempoMap(consensusOnsets);
+  if (!segments.length) {
+    return {
+      status: "insufficient_evidence",
+      isVariable: false,
+      segments: [{ startSec: 0, endSec: durationSec, bpm: finalBpm, confidence: score }],
+    };
+  }
+  return {
+    status: isVariable ? "variable_tempo_requires_user_review" : qualityOverall,
+    isVariable,
+    segments: segments.map((segment) => ({
+      startSec: Number(segment.startSec.toFixed(6)),
+      endSec: Number(segment.endSec.toFixed(6)),
+      bpm: segment.bpm,
+      confidence: Number(segment.confidence.toFixed(4)),
+    })),
   };
 }
 
