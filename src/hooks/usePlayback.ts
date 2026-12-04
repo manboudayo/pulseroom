@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { RhythmAnalysis, Section } from "../domain/music";
 import { getSharedAudioContext } from "../lib/audio-context";
+import { isDiscontinuous, planClicks } from "../lib/click-scheduler";
+
+/** Scheduler tick and look-ahead window (context seconds). Short, so seeks and grid changes apply quickly. */
+const SCHEDULER_TICK_MS = 25;
+const LOOKAHEAD_SEC = 0.12;
 
 type Options = {
   audioUrl: string | null;
@@ -43,14 +48,10 @@ export function usePlayback(options: Options) {
   const [countInBeat, setCountInBeat] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
   const stemAudioRef = useRef<Record<string, HTMLAudioElement>>({});
-  const lastBeatRef = useRef(-1);
+  const currentTimeRef = useRef(0);
+  currentTimeRef.current = currentTime;
 
   const allStems = () => Object.values(stemAudioRef.current);
-
-  const currentBeat = useMemo(
-    () => rhythm.beatGrid.reduce((last, beat, index) => (beat.timeSec <= currentTime ? index : last), -1),
-    [currentTime, rhythm.beatGrid],
-  );
 
   // Stem audio elements sync (URL, volume, mute, playbackRate)
   useEffect(() => {
@@ -89,34 +90,76 @@ export function usePlayback(options: Options) {
 
   useEffect(() => () => allStems().forEach((element) => element.pause()), []);
 
+  /** Start one click at AudioContext time `when` (now if omitted). Returns the node so it can be cancelled. */
+  const scheduleClickTone = (context: AudioContext, accent: boolean, when = context.currentTime): OscillatorNode => {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = "triangle";
+    oscillator.frequency.value = accent ? 1320 : 880;
+    const level = Math.min(0.8, Math.max(0.01, clickVolume));
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.exponentialRampToValueAtTime(accent ? level : level * 0.65, when + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.055);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(when);
+    oscillator.stop(when + 0.06);
+    oscillator.onended = () => gain.disconnect();
+    return oscillator;
+  };
+
   const playClickTone = (accent: boolean) => {
     if (!clickEnabled || clickVolume <= 0) return;
     const context = getSharedAudioContext(audioContextRef);
     if (!context) return;
     if (context.state === "suspended") void context.resume();
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = "triangle";
-    oscillator.frequency.value = accent ? 1320 : 880;
-    const now = context.currentTime;
-    const level = Math.min(0.8, Math.max(0.01, clickVolume));
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(accent ? level : level * 0.65, now + 0.003);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
-    oscillator.connect(gain);
-    gain.connect(context.destination);
-    oscillator.start(now);
-    oscillator.stop(now + 0.06);
+    scheduleClickTone(context, accent);
   };
 
-  // Click on every new beat while playing
+  // Beat click: look-ahead scheduling on the AudioContext clock. The song position is read
+  // directly from the <audio> element (or the demo clock) every tick, not from React state,
+  // whose timeupdate-driven value only changes about 4 times a second.
   useEffect(() => {
-    if (currentBeat >= 0 && currentBeat !== lastBeatRef.current && (isPlayingDemo || !audioRef.current?.paused)) {
-      lastBeatRef.current = currentBeat;
-      const marker = rhythm.beatGrid[currentBeat];
-      if (marker) playClickTone(marker.beatInBar === 0);
-    }
-  }, [currentBeat, isPlayingDemo, clickEnabled, clickVolume, rhythm.beatGrid]);
+    if (!isPlayingDemo || countInActive || !clickEnabled || clickVolume <= 0) return;
+    const context = getSharedAudioContext(audioContextRef);
+    if (!context) return;
+    if (context.state === "suspended") void context.resume();
+    const beats = rhythm.beatGrid;
+    let scheduled = new Set<number>();
+    let pending: { node: OscillatorNode; at: number }[] = [];
+    let previous: { positionSec: number; contextNow: number } | null = null;
+    const cancelPending = () => {
+      const now = context.currentTime;
+      for (const item of pending) if (item.at > now) { try { item.node.stop(0); } catch { /* already stopped */ } }
+      pending = [];
+    };
+    const tick = () => {
+      const element = audioUrl ? audioRef.current : null;
+      // While paused or seeking the position is not advancing: drop everything not yet heard,
+      // so a click planned for the old position never sounds after a seek or pause.
+      if (element && (element.paused || element.seeking)) {
+        if (previous) { cancelPending(); scheduled = new Set(); previous = null; }
+        return;
+      }
+      const positionSec = element ? element.currentTime : currentTimeRef.current;
+      const contextNow = context.currentTime;
+      if (isDiscontinuous(previous, positionSec, contextNow, tempoMultiplier)) {
+        cancelPending();
+        scheduled = new Set();
+      }
+      previous = { positionSec, contextNow };
+      pending = pending.filter((item) => item.at > contextNow - 0.1);
+      for (const click of planClicks(beats, { positionSec, contextNow, rate: tempoMultiplier, lookaheadSec: LOOKAHEAD_SEC, scheduled })) {
+        pending.push({ node: scheduleClickTone(context, click.accent, click.contextTime), at: click.contextTime });
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, SCHEDULER_TICK_MS);
+    return () => {
+      window.clearInterval(timer);
+      cancelPending();
+    };
+  }, [isPlayingDemo, countInActive, clickEnabled, clickVolume, rhythm.beatGrid, tempoMultiplier, audioUrl]);
 
   // Demo clock when no audio file is loaded
   useEffect(() => {
@@ -202,7 +245,6 @@ export function usePlayback(options: Options) {
   const seekTo = (nextTime: number) => {
     const clamped = Math.max(0, Math.min(durationSec, nextTime));
     setCurrentTime(clamped);
-    lastBeatRef.current = -1;
     if (audioRef.current) audioRef.current.currentTime = clamped;
     allStems().forEach((element) => {
       element.currentTime = clamped;
