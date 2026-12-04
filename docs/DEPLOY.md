@@ -2,13 +2,19 @@
 
 WebDevではFrontendの静的出力とNode APIを同一Originのhybrid構成にできます。`/api/*` はNodeコンテナ、その他の画面と静的ファイルはViteの`dist/`へ送ります。
 
-ただし、現在のAPIはJSON-file persistenceとローカルディスクstorageを使うため、コンテナの再起動・置換後もデータが残る本番永続化には未移行です。Database/object storageへの移行が完了するまでは、owner限定の検証公開に留め、一般公開へ変更しません。
+永続化は環境変数で切り替わります（`server/store.mjs` / `server/storage.mjs`）。
+
+- `DATABASE_URL` あり → Managed MySQL（TiDB）に曲・ジョブを保存。なし → コンテナ内のJSONファイル（再起動で消える）
+- `MANUS_API_URL` と `MANUS_API_KEY` あり → Manus Private Object Storage（`private/` prefix）に音源を保存。なし → コンテナ内のローカルディスク（再起動で消える）
+
+**本番公開では3つとも設定されていることを必ず確認してください。** どれか1つでも欠けると、その部分は再起動・再デプロイで消えます。公開範囲は owner 限定のまま運用します。
 
 | 役割 | 置き場所 | 費用の目安 |
 |---|---|---|
 | Frontend (Vite/React) | WebDev static build (`dist/`) | WebDev |
 | API/worker (`server/index.mjs`) | WebDev container (`Dockerfile`) + FFmpeg | WebDev |
-| 曲/job/fileの永続化 | Managed Database + private object storageへ移行予定 | 未完了 |
+| 曲/jobの永続化 | Managed Database（`DATABASE_URL`） | WebDev usage |
+| 音源ファイルの永続化 | Manus Private Object Storage（`MANUS_API_URL` / `MANUS_API_KEY`） | WebDev usage |
 
 ## WebDev設定
 
@@ -40,5 +46,7 @@ WebDevのsecret管理へ登録し、サイトvisibilityはownerまたはteam_onl
 ## 注意
 
 - ログインは開発用コード方式のままです。仲間内で使う範囲を超える前にメール/OAuthへ置き換えてください。
-- DockerコンテナのJSON/local diskは永続保証されません。Managed Database/private object storage移行前に、再起動をまたぐ本番データ保存を完了扱いにしないでください。
+- DockerコンテナのJSON/local diskは永続保証されません。上記3つの環境変数が揃っていない環境では、再起動をまたぐデータ保存を前提にしないでください。
+- 公開後の確認：音源を1つアップロード → 再デプロイ（または再起動）→ 曲と音源が残っていて再生できることを確認する。
+- Manus Private Object Storage のランタイムAPIにはオブジェクト削除がありません。アセット削除はDBレコードとローカルキャッシュを消すだけで、ストレージ上のファイルは残ります（容量・課金に注意）。
 - YouTube取込は認証済みAPIからyt-dlpで単一動画URLだけを取得し、既存のprivate storage・音声解析jobへ接続します。Dockerfileにはffmpegとyt-dlpを含めていますが、公開環境での実取得確認、YouTube側仕様変更への追従、永続storage移行は未完了です。
