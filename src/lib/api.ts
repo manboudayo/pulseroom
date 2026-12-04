@@ -1,4 +1,4 @@
-import type { AudioMetaSummary, ManualRhythmOverrides, StemAsset, TrackAsset } from "../domain/music";
+import type { AudioMetaSummary, LyricLine, ManualRhythmOverrides, SelectableStemPart, StemAsset, TrackAsset } from "../domain/music";
 
 // Production uses same-origin /api; Vite proxies that route to the local API in development.
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -135,4 +135,143 @@ export async function alignLyricsOnServer(
     sourceKind: body.sourceKind,
   };
 }
-import type { LyricLine } from "../domain/music";
+
+type ErrorBody = { error?: string; message?: string };
+
+export async function fetchApiHealth(signal?: AbortSignal): Promise<{ auth?: string }> {
+  const response = await fetch(`${API_BASE_URL}/api/health`, { signal });
+  if (!response.ok) throw new Error("API unavailable");
+  return (await response.json()) as { auth?: string };
+}
+
+export interface SongListResult {
+  status: number;
+  songs?: Array<{ id?: string; clientProjectId?: string | null }>;
+}
+
+export async function listSongsOnServer(token: string | null, signal?: AbortSignal): Promise<SongListResult> {
+  const response = await fetch(`${API_BASE_URL}/api/songs`, { headers: apiHeaders(token), signal });
+  if (!response.ok) return { status: response.status };
+  const body = (await response.json()) as { songs?: SongListResult["songs"] };
+  return { status: response.status, songs: body.songs };
+}
+
+export async function createSongOnServer(payload: unknown, token: string | null): Promise<string | null> {
+  const response = await fetch(`${API_BASE_URL}/api/songs`, {
+    method: "POST",
+    headers: apiHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error("API create failed");
+  const created = (await response.json()) as { song?: { id?: string } };
+  return created.song?.id ?? null;
+}
+
+/** Returns the HTTP status of the PATCH so callers can react to 401 / 404. */
+export async function patchSongOnServer(
+  songId: string,
+  payload: unknown,
+  token: string | null,
+  signal?: AbortSignal,
+): Promise<number> {
+  const response = await fetch(`${API_BASE_URL}/api/songs/${songId}`, {
+    method: "PATCH",
+    headers: apiHeaders(token, true),
+    body: JSON.stringify(payload),
+    signal,
+  });
+  return response.status;
+}
+
+export interface ServerJob {
+  status?: string;
+  progress?: number;
+  error?: string | null;
+  stage?: string;
+}
+
+export async function fetchJobOnServer(jobId: string, token: string | null, signal?: AbortSignal): Promise<ServerJob | undefined> {
+  const response = await fetch(`${API_BASE_URL}/api/jobs/${jobId}`, { headers: apiHeaders(token), signal });
+  if (!response.ok) throw new Error("analysis job unavailable");
+  const body = (await response.json()) as { job?: ServerJob };
+  return body.job;
+}
+
+export type UploadedAsset = TrackAsset & { part?: SelectableStemPart };
+
+export async function uploadAssetToServer(
+  songId: string,
+  item: { file: File; kind: TrackAsset["kind"]; part?: SelectableStemPart },
+  token: string | null,
+  signal?: AbortSignal,
+): Promise<{ ok: true; asset?: UploadedAsset } | { ok: false; error: string }> {
+  const headers = {
+    ...apiHeaders(token),
+    "content-type": item.file.type || "application/octet-stream",
+    "x-asset-kind": item.kind,
+    "x-file-name": encodeURIComponent(item.file.name),
+    ...(item.part ? { "x-stem-part": item.part } : {}),
+  };
+  const response = await fetch(`${API_BASE_URL}/api/songs/${songId}/assets`, {
+    method: "POST",
+    headers,
+    body: item.file,
+    signal,
+  });
+  if (!response.ok) {
+    const errBody = (await response.json().catch(() => ({}))) as ErrorBody;
+    return { ok: false, error: describeHttpError(response.status, errBody) };
+  }
+  const body = (await response.json()) as { asset?: UploadedAsset };
+  return { ok: true, asset: body.asset };
+}
+
+export async function loginOnServer(email: string, code: string): Promise<string> {
+  const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
+    method: "POST",
+    headers: apiHeaders(null, true),
+    body: JSON.stringify({ email, code }),
+  });
+  const body = (await response.json()) as { token?: string; error?: string };
+  if (!response.ok || !body.token) {
+    throw new Error(
+      body.error === "invalid_login"
+        ? "メールアドレスまたはログインコードが違います。"
+        : describeHttpError(response.status, body),
+    );
+  }
+  return body.token;
+}
+
+export interface YouTubeImportResult {
+  asset: TrackAsset;
+  song?: { title?: string; artist?: string; youtubeUrl?: string; durationSec?: number };
+}
+
+export async function importYouTubeOnServer(songId: string, url: string, token: string | null): Promise<YouTubeImportResult> {
+  const response = await fetch(`${API_BASE_URL}/api/songs/${songId}/youtube`, {
+    method: "POST",
+    headers: apiHeaders(token, true),
+    body: JSON.stringify({ url }),
+  });
+  const body = (await response.json()) as ErrorBody & Partial<YouTubeImportResult>;
+  if (!response.ok || !body.asset?.id) {
+    throw new Error(describeHttpError(response.status, body));
+  }
+  return { asset: body.asset, song: body.song };
+}
+
+/** Queues an analysis job. Network or JSON errors are thrown to the caller. */
+export async function requestAnalysisOnServer(
+  songId: string,
+  token: string | null,
+): Promise<{ ok: true; jobId: string } | { ok: false; error: string }> {
+  const response = await fetch(`${API_BASE_URL}/api/songs/${songId}/analysis`, {
+    method: "POST",
+    headers: apiHeaders(token, true),
+    body: "{}",
+  });
+  const body = (await response.json()) as { job?: { id?: string } } & ErrorBody;
+  if (response.ok && body.job?.id) return { ok: true, jobId: body.job.id };
+  return { ok: false, error: describeHttpError(response.status, body) };
+}

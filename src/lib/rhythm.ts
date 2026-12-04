@@ -1,4 +1,5 @@
 import type {
+  AnalysisStatus,
   BeatMarker,
   FeatureEvent,
   ManualRhythmOverrides,
@@ -277,4 +278,13 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** Maps a server job status to the rhythm status shown in the UI (null = leave unchanged). */
+export function jobStatusToRhythmStatus(status: string | undefined): Extract<AnalysisStatus, "queued" | "analyzing" | "needs_review" | "failed"> | null {
+  if (status === "queued") return "queued";
+  if (status === "running") return "analyzing";
+  if (status === "succeeded") return "needs_review";
+  if (status === "failed" || status === "superseded") return "failed";
+  return null;
 }

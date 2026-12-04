@@ -139,3 +139,11 @@ export function makeInitialProject(): SongProject {
     updatedAt: new Date().toISOString(),
   };
 }
+
+/** Classifies an attachment by MIME type / extension (images, analysis JSON, lyric text, other). */
+export function assetKindForFile(file: { name: string; type: string }): AssetKind {
+  if (file.type.startsWith("image/")) return "image";
+  if (file.name.endsWith(".json")) return "analysis";
+  if (file.name.endsWith(".txt") || file.name.endsWith(".md")) return "lyrics";
+  return "other";
+}
