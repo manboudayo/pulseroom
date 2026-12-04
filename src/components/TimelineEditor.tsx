@@ -1,0 +1,379 @@
+// [役割] 画面: 拍子・テンポのタイムテーブルを手で直す（区切りの追加・削除、拍子とBPMの変更）
+import { useState } from 'react';
+import { formatPreciseTime } from './TimelineTables';
+
+export interface MeterRow {
+  startSec: number;
+  numerator: number;
+  denominator: number;
+}
+
+export interface TempoRow {
+  startSec: number;
+  bpm: number;
+  bpmEnd: number | null;
+}
+
+export interface TimelineEditorProps {
+  meterRows: MeterRow[];
+  tempoRows: TempoRow[];
+  autoMeterRows: MeterRow[];
+  autoTempoRows: TempoRow[];
+  currentTime: number;
+  onChange: (next: { meterRows: MeterRow[]; tempoRows: TempoRow[] }) => void;
+  onSeekTo: (sec: number) => void;
+}
+
+const METER_OPTIONS = [
+  '1/4',
+  '2/4',
+  '3/4',
+  '4/4',
+  '5/4',
+  '6/4',
+  '7/4',
+  '3/8',
+  '5/8',
+  '6/8',
+  '7/8',
+  '9/8',
+  '12/8',
+] as const;
+
+function parseMeterString(value: string): { numerator: number; denominator: number } {
+  const [numStr, denStr] = value.split('/');
+  const numerator = Number(numStr);
+  const denominator = Number(denStr);
+  return {
+    numerator: Number.isFinite(numerator) && numerator > 0 ? numerator : 4,
+    denominator: Number.isFinite(denominator) && denominator > 0 ? denominator : 4,
+  };
+}
+
+function findActiveRowIndex(rows: readonly { startSec: number }[], currentTime: number): number {
+  if (rows.length === 0) return -1;
+  let activeIdx = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].startSec <= currentTime) {
+      activeIdx = i;
+    } else {
+      break;
+    }
+  }
+  return activeIdx;
+}
+
+function isProtectedFirstRow(row: { startSec: number }, index: number): boolean {
+  return index === 0 || row.startSec <= 0.000001;
+}
+
+export function TimelineEditor({
+  meterRows,
+  tempoRows,
+  autoMeterRows,
+  autoTempoRows,
+  currentTime,
+  onChange,
+  onSeekTo,
+}: TimelineEditorProps) {
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const activeMeterIndex = findActiveRowIndex(meterRows, currentTime);
+  const activeTempoIndex = findActiveRowIndex(tempoRows, currentTime);
+
+  const emitMeterChange = (nextMeterRows: MeterRow[]) => {
+    setConfirmReset(false);
+    onChange({
+      meterRows: nextMeterRows,
+      tempoRows,
+    });
+  };
+
+  const emitTempoChange = (nextTempoRows: TempoRow[]) => {
+    setConfirmReset(false);
+    onChange({
+      meterRows,
+      tempoRows: nextTempoRows,
+    });
+  };
+
+  // --- 拍子テーブル操作 ---
+  const handleMeterStartChange = (index: number, rawValue: string) => {
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed) || parsed < 0) return;
+
+    const updated = meterRows.map((row, i) =>
+      i === index ? { ...row, startSec: parsed } : row
+    );
+    updated.sort((a, b) => a.startSec - b.startSec);
+    emitMeterChange(updated);
+  };
+
+  const handleMeterValueChange = (index: number, meterStr: string) => {
+    const { numerator, denominator } = parseMeterString(meterStr);
+    const updated = meterRows.map((row, i) =>
+      i === index ? { ...row, numerator, denominator } : row
+    );
+    emitMeterChange(updated);
+  };
+
+  const handleDeleteMeterRow = (index: number) => {
+    const target = meterRows[index];
+    if (!target || isProtectedFirstRow(target, index)) return;
+    const updated = meterRows.filter((_, i) => i !== index);
+    emitMeterChange(updated);
+  };
+
+  const handleSplitMeterAtCurrent = () => {
+    const safeTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
+    const prevIndex = findActiveRowIndex(meterRows, safeTime);
+    const prevRow = prevIndex >= 0 ? meterRows[prevIndex] : null;
+
+    const newRow: MeterRow = {
+      startSec: safeTime,
+      numerator: prevRow ? prevRow.numerator : 4,
+      denominator: prevRow ? prevRow.denominator : 4,
+    };
+
+    const updated = [...meterRows, newRow].sort((a, b) => a.startSec - b.startSec);
+    emitMeterChange(updated);
+  };
+
+  // --- テンポテーブル操作 ---
+  const handleTempoStartChange = (index: number, rawValue: string) => {
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed) || parsed < 0) return;
+
+    const updated = tempoRows.map((row, i) =>
+      i === index ? { ...row, startSec: parsed } : row
+    );
+    updated.sort((a, b) => a.startSec - b.startSec);
+    emitTempoChange(updated);
+  };
+
+  const handleTempoBpmChange = (index: number, rawValue: string) => {
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+
+    const updated = tempoRows.map((row, i) =>
+      i === index ? { ...row, bpm: parsed } : row
+    );
+    emitTempoChange(updated);
+  };
+
+  const handleTempoBpmEndChange = (index: number, rawValue: string) => {
+    const trimmed = rawValue.trim();
+    if (trimmed === '') {
+      const updated = tempoRows.map((row, i) =>
+        i === index ? { ...row, bpmEnd: null } : row
+      );
+      emitTempoChange(updated);
+      return;
+    }
+
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+
+    const updated = tempoRows.map((row, i) =>
+      i === index ? { ...row, bpmEnd: parsed } : row
+    );
+    emitTempoChange(updated);
+  };
+
+  const handleDeleteTempoRow = (index: number) => {
+    const target = tempoRows[index];
+    if (!target || isProtectedFirstRow(target, index)) return;
+    const updated = tempoRows.filter((_, i) => i !== index);
+    emitTempoChange(updated);
+  };
+
+  const handleSplitTempoAtCurrent = () => {
+    const safeTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
+    const prevIndex = findActiveRowIndex(tempoRows, safeTime);
+    const prevRow = prevIndex >= 0 ? tempoRows[prevIndex] : null;
+
+    const newRow: TempoRow = {
+      startSec: safeTime,
+      bpm: prevRow ? (prevRow.bpmEnd ?? prevRow.bpm) : 120,
+      bpmEnd: null,
+    };
+
+    const updated = [...tempoRows, newRow].sort((a, b) => a.startSec - b.startSec);
+    emitTempoChange(updated);
+  };
+
+  // --- 自動推定に戻す（2段階確認） ---
+  const handleResetToAuto = () => {
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    setConfirmReset(false);
+    onChange({
+      meterRows: autoMeterRows.map((row) => ({ ...row })),
+      tempoRows: autoTempoRows.map((row) => ({ ...row })),
+    });
+  };
+
+  return (
+    <div className="timeline-editor">
+      <div>
+        <button type="button" onClick={handleResetToAuto}>
+          {confirmReset ? 'もう一度押すと戻します' : '自動推定に戻す'}
+        </button>
+      </div>
+
+      <section>
+        <h2>拍子タイムテーブル</h2>
+        <div>
+          <button type="button" onClick={handleSplitMeterAtCurrent}>
+            今の位置で区切る
+          </button>
+        </div>
+
+        <table className="timeline-table">
+          <thead>
+            <tr>
+              <th>開始</th>
+              <th>拍子</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {meterRows.map((row, index) => {
+              const currentMeterValue = `${row.numerator}/${row.denominator}`;
+              const hasOption = (METER_OPTIONS as readonly string[]).includes(currentMeterValue);
+              const disableDelete = isProtectedFirstRow(row, index);
+
+              return (
+                <tr
+                  key={`meter-${index}-${row.startSec}`}
+                  className={index === activeMeterIndex ? 'active' : undefined}
+                  onClick={() => onSeekTo(row.startSec)}
+                >
+                  <td>
+                    <div>{formatPreciseTime(row.startSec)}</div>
+                    <input
+                      type="number"
+                      step="0.000001"
+                      min="0"
+                      value={row.startSec}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => handleMeterStartChange(index, e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <select
+                      value={currentMeterValue}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => handleMeterValueChange(index, e.target.value)}
+                    >
+                      {!hasOption && (
+                        <option value={currentMeterValue}>{currentMeterValue}</option>
+                      )}
+                      {METER_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      disabled={disableDelete}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteMeterRow(index);
+                      }}
+                    >
+                      この行を削除
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>テンポタイムテーブル</h2>
+        <div>
+          <button type="button" onClick={handleSplitTempoAtCurrent}>
+            今の位置で区切る
+          </button>
+        </div>
+
+        <table className="timeline-table">
+          <thead>
+            <tr>
+              <th>開始</th>
+              <th>BPM</th>
+              <th>終わりのBPM</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tempoRows.map((row, index) => {
+              const disableDelete = isProtectedFirstRow(row, index);
+
+              return (
+                <tr
+                  key={`tempo-${index}-${row.startSec}`}
+                  className={index === activeTempoIndex ? 'active' : undefined}
+                  onClick={() => onSeekTo(row.startSec)}
+                >
+                  <td>
+                    <div>{formatPreciseTime(row.startSec)}</div>
+                    <input
+                      type="number"
+                      step="0.000001"
+                      min="0"
+                      value={row.startSec}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => handleTempoStartChange(index, e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="number"
+                      step="0.000001"
+                      min="0.000001"
+                      value={row.bpm}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => handleTempoBpmChange(index, e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="number"
+                      step="0.000001"
+                      min="0.000001"
+                      placeholder="一定"
+                      value={row.bpmEnd ?? ''}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => handleTempoBpmEndChange(index, e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      disabled={disableDelete}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteTempoRow(index);
+                      }}
+                    >
+                      削除
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}

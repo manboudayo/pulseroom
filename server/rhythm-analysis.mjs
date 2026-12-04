@@ -7,6 +7,7 @@
 import { buildVariableBeatGrid } from "./variable-beat-grid.mjs";
 import { fitGridWithAnchor, fitVariableGrid, MATCH_FRACTION, refineOnsetTime, TIMING_PASS_MAX_MS, TIMING_PASS_P95_MS, validateTimingWindows } from "./beat-timing.mjs";
 import { median, percentile } from "./stats.mjs";
+import { stabilizeTempoSegments } from "./tempo-octave.mjs";
 import { buildTempoMap } from "./tempo-map.mjs";
 
 function finite(value, fallback = 0) {
@@ -321,6 +322,145 @@ function preferDoubleTempo(candidates, consensusOnsets, maxBpm) {
   return beatCoverage(double.bpm, consensusOnsets) >= 0.8 ? double : null;
 }
 
+/**
+ * Tempo octave: autocorrelation peaks equally at 1, 2 and 3 beats (a 196 BPM song can read
+ * as 65 or 98). Every candidate and its ×½ ×⅓ ×2 ×3 relatives inside 55–220 BPM are scored by
+ * how many of their beats carry an onset, times a broad prior around 120 BPM.
+ */
+export function chooseBeatLevel(candidates, consensusOnsets) {
+  const pool = new Map();
+  for (const c of candidates.slice(0, 4)) {
+    for (const f of [1 / 3, 0.5, 2 / 3, 1, 1.5, 2, 3]) {
+      const bpm = c.bpm * f;
+      if (bpm < 55 || bpm > 220) continue;
+      const key = Math.round(bpm);
+      if (!pool.has(key)) pool.set(key, { ...c, bpm, relation: f === 1 ? c.relation : `x${Number(f.toFixed(3))}` });
+    }
+  }
+  // Duple vs triple: a grid at X and one at X/1.5 share the same fast pulse (X·2 = (X/1.5)·3).
+  // If that pulse groups in twos, beats at X stand out from their half points; if in threes,
+  // beats at X/1.5 stand out from their third points. The weaker grouping's level is dropped.
+  // This is what tells 162 from 108 when a 3+3+2 riff makes 108 look plausible.
+  const contrastCache = new Map();
+  const contrast = (bpm) => {
+    const key = Math.round(bpm * 100);
+    if (!contrastCache.has(key)) contrastCache.set(key, metricalContrast(bpm, consensusOnsets));
+    return contrastCache.get(key);
+  };
+  const dominated = (bpm) => {
+    const self = contrast(bpm);
+    const faster = contrast(bpm * 1.5);
+    const slower = contrast(bpm / 1.5);
+    // Above ~260 BPM a "beat" grid is really a subdivision, so it is not a rival grouping.
+    const asSlow = bpm * 1.5 <= 260 && self.beat - self.third < faster.beat - faster.half - CONTRAST_MARGIN;
+    const asFast = self.beat - self.half < slower.beat - slower.third - CONTRAST_MARGIN;
+    return asSlow || asFast;
+  };
+  const scored = [...pool.values()].map((c) => {
+    // Precision / recall per window (own phase each), so a BPM 0.2% off is not punished for drifting.
+    const agreement = contrast(c.bpm);
+    const { precision, recall } = agreement;
+    const f = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+    const prior = Math.exp(-0.5 * (Math.log2(c.bpm / 120) / 1.0) ** 2);
+    return { c, score: f * prior, precision, recall, half: agreement.half, third: agreement.third, dominated: dominated(c.bpm) };
+  });
+  const kept = scored.filter((x) => !x.dominated);
+  if (process.env.PULSEROOM_DEBUG_TEMPO) for (const x of scored) console.error("beat level", [Math.round(x.c.bpm * 100) / 100, +x.precision.toFixed(3), +x.recall.toFixed(3), "half", +x.half.toFixed(3), "third", +x.third.toFixed(3), +x.score.toFixed(3), x.dominated ? "DOMINATED" : ""].join(" "));
+  const best = (kept.length ? kept : scored).reduce((top, x) => (x.score > top.score ? x : top), { c: candidates[0], score: -1 }).c;
+  return octaveCheck(best, contrast, dominated);
+}
+
+const CONTRAST_MARGIN = 0.02;
+const TATUM_RATIO = 0.25;
+const ACCENT_MARGIN = 0.15;
+
+/**
+ * Octave choice (X vs 2X). A beat normally has a subdivision under it; the finest grain (tatum)
+ * does not. So 2X is the beat when its own half points still carry at least TATUM_RATIO of the
+ * accent that X's half points (= 2X's beats between X's) carry.
+ * 青い春: 200 keeps its eighths (ratio ≈ 0.35) → 200. 美しい鰭: 196's half points are empty
+ * (ratio ≈ 0.17) → 98.
+ */
+function octaveCheck(best, contrast, dominated) {
+  const fastOk = (slowBpm) => {
+    const fast = slowBpm * 2;
+    if (fast > 240 || dominated(fast)) return false;
+    const slowHalf = contrast(slowBpm).half;
+    return slowHalf > 0 && contrast(fast).half / slowHalf >= TATUM_RATIO;
+  };
+  if (fastOk(best.bpm)) return { ...best, bpm: best.bpm * 2, relation: "x2-octave" };
+  // Downward only when the chosen level is plainly the finest grain (no subdivision under it)
+  // AND the half-rate beats are accented over the notes between them. A plain click has no
+  // such accent, so it keeps its own rate.
+  const slow = best.bpm / 2;
+  if (slow >= 50 && !dominated(slow) && !fastOk(slow)) {
+    const s = contrast(slow);
+    if (s.beat - s.half >= ACCENT_MARGIN) return { ...best, bpm: slow, relation: "x0.5-octave" };
+  }
+  return best;
+}
+
+/**
+ * Local (8 s windows, 4 s hop) accent contrast of a beat grid: mean onset strength on the beats,
+ * on the half points and on the third points, each relative to the window's strongest onset.
+ * Each window fits its own phase, so a slightly wrong BPM does not drift off over a whole song.
+ */
+export function metricalContrast(bpm, onsets, { windowSec = 8, hopSec = 4 } = {}) {
+  const period = 60 / bpm;
+  const list = (Array.isArray(onsets) ? onsets : []).filter((o) => Number.isFinite(o?.timeSec)).sort((a, b) => a.timeSec - b.timeSec);
+  const empty = { beat: 0, half: 0, third: 0, precision: 0, recall: 0 };
+  if (!(period > 0) || list.length < 4) return empty;
+  const tol = 0.07 * period;
+  const sigma = 0.04 * period;
+  const end = list[list.length - 1].timeSec;
+  let beat = 0, half = 0, third = 0, hitBeats = 0, allBeats = 0, onBeat = 0, allOnsets = 0, windows = 0, lo = 0;
+  for (let start = list[0].timeSec; start + windowSec <= end + hopSec; start += hopSec) {
+    while (lo < list.length && list[lo].timeSec < start) lo += 1;
+    let hi = lo;
+    while (hi < list.length && list[hi].timeSec < start + windowSec) hi += 1;
+    const win = list.slice(lo, hi);
+    if (win.length < 4) continue;
+    const strength = (o) => Math.max(0.05, finite(o.strength, 0.5));
+    let bestScore = -1, phase = start;
+    for (let s = 0; s < 48; s += 1) {
+      const offset = start + (s / 48) * period;
+      let score = 0;
+      for (const o of win) {
+        const d = (((o.timeSec - offset) % period) + period) % period;
+        const dist = Math.min(d, period - d);
+        score += strength(o) * Math.exp(-0.5 * (dist / sigma) ** 2);
+      }
+      if (score > bestScore) { bestScore = score; phase = offset; }
+    }
+    let j = 0;
+    const at = (t) => {
+      while (j < win.length && win[j].timeSec < t - tol) j += 1;
+      let m = 0;
+      for (let k = j; k < win.length && win[k].timeSec <= t + tol; k += 1) m = Math.max(m, strength(win[k]));
+      return m;
+    };
+    let b = 0, h = 0, r = 0, n = 0;
+    for (let t = phase; t + period <= start + windowSec; t += period) {
+      const onIt = at(t);
+      b += onIt;
+      if (onIt > 0) hitBeats += 1;
+      allBeats += 1; r += at(t + period / 3) / 2; h += at(t + period / 2); r += at(t + (2 * period) / 3) / 2; n += 1;
+      j = Math.max(0, j - 4);
+    }
+    if (!n) continue;
+    for (const o of win) {
+      const d = (((o.timeSec - phase) % period) + period) % period;
+      if (Math.min(d, period - d) <= tol) onBeat += 1;
+      allOnsets += 1;
+    }
+    const top = Math.max(...win.map(strength));
+    beat += b / n / top; half += h / n / top; third += r / n / top; windows += 1;
+  }
+  return windows
+    ? { beat: beat / windows, half: half / windows, third: third / windows, precision: hitBeats / Math.max(1, allBeats), recall: onBeat / Math.max(1, allOnsets) }
+    : empty;
+}
+
 /** Find the beat phase offset (0..beatSec) that best aligns a beat grid to consensus onsets. */
 export function estimateBeatOffsetSec(bpm, consensusOnsets) {
   const tempo = Number(bpm);
@@ -439,7 +579,7 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
     };
   }
 
-  const selected = preferDoubleTempo(candidates, consensusOnsets, 220) ?? candidates[0];
+  const selected = chooseBeatLevel(candidates, consensusOnsets);
   const coarse = refineTempoAndOffset(selected.bpm, consensusOnsets);
   // Fine fit: the steadiest source anchors the grid; the others' consistent offset is feel.
   const bySource = {};
@@ -469,9 +609,21 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
   const coarseTempoMap = tempoMapResult(consensusOnsets, finalBpm, Number(durationSec), selected.score, qualityOverall);
   const variableBeatGrid = variableBeatGridResult(coarseTempoMap, phaseOffsetSec, Number(durationSec), sampleRate, anchorOnsets);
   // When the piecewise fit succeeded, show its change points and tempos (the coarse ones can be off by ~1 s).
-  const tempoMap = variableBeatGrid?.segments
-    ? { ...coarseTempoMap, segments: variableBeatGrid.segments, coarseSegments: coarseTempoMap.segments }
-    : coarseTempoMap;
+  // Model choice: tempo changes are reported only if the piecewise grid fits the anchor's onsets
+  // clearly better (≥ 30 % smaller typical distance) than one constant grid, or if all refitted
+  // pieces agree within 0.3 % anyway. Noisy local tempo estimates alone never make a song "variable".
+  const fittedBpms = variableBeatGrid?.segments?.map((seg) => seg.bpm) ?? [];
+  const constantError = gridError(beats.map((b) => b.timeSec), anchorOnsets);
+  const variableError = variableBeatGrid ? gridError(variableBeatGrid.beats.map((b) => b.timeSec), anchorOnsets) : Infinity;
+  const steady = Boolean(variableBeatGrid) && (
+    (fittedBpms.length >= 2 && (Math.max(...fittedBpms) - Math.min(...fittedBpms)) / Math.min(...fittedBpms) < 0.003) ||
+    !(variableError < constantError * 0.7)
+  );
+  const tempoMap = steady
+    ? { ...coarseTempoMap, status: qualityOverall, isVariable: false, segments: [{ startSec: 0, endSec: Number(durationSec), bpm: finalBpm, confidence: selected.score }], coarseSegments: coarseTempoMap.segments }
+    : variableBeatGrid?.segments
+      ? { ...coarseTempoMap, segments: variableBeatGrid.segments, coarseSegments: coarseTempoMap.segments }
+      : coarseTempoMap;
 
   return {
     schemaVersion: 2,
@@ -489,7 +641,7 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
       anchorOnsets: anchorOnsets.slice(0, 20_000).map((o) => Number(o.timeSec.toFixed(6))),
     },
     tempoMap,
-    variableBeatGrid,
+    variableBeatGrid: steady ? null : variableBeatGrid,
     windowValidation: { status: "not_implemented", windows: legacyWindows },
     featureEvents: perSourceOnsets.slice(0, 2000),
     consensusOnsets: consensusOnsets.slice(0, 1000),
@@ -507,7 +659,14 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
  * a variable result is surfaced for user review only and never marks the analysis as final.
  */
 function tempoMapResult(consensusOnsets, finalBpm, durationSec, score, qualityOverall) {
-  const { segments, isVariable } = buildTempoMap(consensusOnsets);
+  const raw = buildTempoMap(consensusOnsets);
+  // Local tempo estimates jump to ×½ ×2 ×⅓ ×3 of the real tempo; fold them back and keep only
+  // (×1.5 / ×⅔ are not folded here: they cannot be told apart from a real 40 % tempo change)
+  // sustained changes (≥ 8 s, ≥ 2 %), so a steady song is not reported as changing tempo.
+  const segments = raw.segments.length
+    ? stabilizeTempoSegments(raw.segments.map((s) => ({ startSec: s.startSec, endSec: s.endSec, bpm: s.bpm, confidence: Math.max(0, Math.min(1, s.confidence ?? 0.5)) })), { referenceBpm: finalBpm, factors: [1 / 3, 0.5, 1, 2, 3] })
+    : [];
+  const isVariable = segments.length >= 2;
   if (!segments.length) {
     return {
       status: "insufficient_evidence",
@@ -546,6 +705,21 @@ function variableBeatGridResult(tempoMap, firstBeatSec, durationSec, sampleRate,
     segments: fitted ? fitted.segments.map((seg) => ({ startSec: Number(seg.startSec.toFixed(6)), endSec: Number(seg.endSec.toFixed(6)), bpm: Number(seg.bpm.toFixed(6)), confidence: seg.confidence })) : null,
     beats: beats.map((beat) => ({ timeSec: Number(beat.timeSec.toFixed(6)), sampleIndex: beat.sampleIndex, bpm: beat.bpm, confidence: beat.confidence })),
   };
+}
+
+/** Median distance from onsets to the nearest grid beat (onsets within 20 % of a beat spacing). */
+function gridError(beatTimes, onsets) {
+  if (beatTimes.length < 2) return Infinity;
+  const distances = [];
+  let j = 0;
+  for (const onset of onsets) {
+    const t = onset.timeSec;
+    while (j < beatTimes.length - 2 && beatTimes[j + 1] <= t) j += 1;
+    const spacing = beatTimes[j + 1] - beatTimes[j];
+    const d = Math.min(Math.abs(t - beatTimes[j]), Math.abs(beatTimes[j + 1] - t));
+    if (d <= 0.2 * spacing) distances.push(d);
+  }
+  return distances.length >= 8 ? median(distances) : Infinity;
 }
 
 /** Create a continuous beat grid; no grid entries are dropped for quiet sections. */

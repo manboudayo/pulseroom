@@ -11,7 +11,7 @@ import {
   listSongsOnServer,
   patchSongOnServer,
 } from "../lib/api";
-import { applyAnalyzedSong, applyJobStatus, mergeRestoredSong } from "../lib/song-sync";
+import { applyAnalyzedSong, applyJobStatus, mergeRestoredSong, usableAutoStems } from "../lib/song-sync";
 
 const CLIENT_PROJECT_ID_KEY = "pulseroom:client-project-id";
 const API_SONG_ID_KEY = "pulseroom:api-song-id";
@@ -68,6 +68,11 @@ export function useApiSync(project: SongProject, authToken: string | null, sette
       const url = await fetchAssetSignedUrl(songId, stem.id, token, signal);
       if (url) stemUrls[stem.part] = url;
     }
+    for (const stem of usableAutoStems(serverSong, mainAudio?.id)) {
+      if (signal?.aborted) return;
+      const url = await fetchAssetSignedUrl(songId, stem.id, token, signal);
+      if (url) stemUrls[stem.part] = url;
+    }
     if (Object.keys(stemUrls).length > 0 && !signal?.aborted) setStemUrls((prev) => ({ ...prev, ...stemUrls }));
 
     const previewUrls: Record<string, string> = {};
@@ -94,6 +99,7 @@ export function useApiSync(project: SongProject, authToken: string | null, sette
       lyricLines: project.lyricLines,
       futureCodes: project.futureCodes,
       manualRhythmOverrides: project.manualRhythmOverrides ?? null,
+      manualTimeline: project.manualTimeline ?? null,
       confirmedStemParts: project.confirmedStemParts ?? [],
       instrumentConfirmationStatus: project.instrumentConfirmationStatus ?? "pending",
     }),
@@ -107,6 +113,7 @@ export function useApiSync(project: SongProject, authToken: string | null, sette
       project.lyricLines,
       project.futureCodes,
       project.manualRhythmOverrides,
+      project.manualTimeline,
       project.confirmedStemParts,
       project.instrumentConfirmationStatus,
     ],
@@ -202,7 +209,17 @@ export function useApiSync(project: SongProject, authToken: string | null, sette
         setProject((current) => applyJobStatus(current, job));
         if (status === "succeeded" && apiSongIdRef.current) {
           const song = await fetchSongById(apiSongIdRef.current, authToken, controller.signal);
-          if (song) setProject((current) => applyAnalyzedSong(current, song));
+          if (song) {
+            setProject((current) => applyAnalyzedSong(current, song));
+            // Freshly separated stems: sign their URLs so the mixer can play them right away.
+            const mainId = (song.assets ?? []).find((asset) => asset.kind === "audio")?.id;
+            const urls: Record<string, string> = {};
+            for (const stem of usableAutoStems(song, mainId)) {
+              const url = await fetchAssetSignedUrl(apiSongIdRef.current, stem.id, authToken, controller.signal);
+              if (url) urls[stem.part] = url;
+            }
+            if (Object.keys(urls).length > 0 && !controller.signal.aborted) setStemUrls((prev) => ({ ...prev, ...urls }));
+          }
           return;
         }
         if (status === "failed" || status === "superseded") return;

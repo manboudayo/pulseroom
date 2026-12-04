@@ -52,6 +52,11 @@ interface PracticeViewProps {
   onToggleLoopSection: () => void;
   onSetStemVolume: (part: string, v: number) => void;
   onToggleStemMute: (part: string) => void;
+  /** Parts that have a stem to play (uploaded or split automatically). */
+  stemPartsAvailable: string[];
+  autoStemParts: string[];
+  stemPlayback: boolean;
+  onToggleStemPlayback: () => void;
   onToggleMic: () => void;
   onSeek: (timeSec: number) => void;
   onTogglePlayback: () => void;
@@ -110,6 +115,10 @@ export function PracticeView({
   onToggleLoopSection,
   onSetStemVolume,
   onToggleStemMute,
+  stemPartsAvailable,
+  autoStemParts,
+  stemPlayback,
+  onToggleStemPlayback,
   onToggleMic,
   onSeek,
   onTogglePlayback,
@@ -326,8 +335,22 @@ export function PracticeView({
             />
           </label>
 
+          {stemPartsAvailable.length > 0 && (
+            <div className="stem-playback-row">
+              <button type="button" className={`big-click ${stemPlayback ? "active" : ""}`} onClick={onToggleStemPlayback}>
+                {stemPlayback ? "ステムで再生中" : "元の音源で再生中"}
+              </button>
+              <span className="hint">
+                {stemPlayback
+                  ? "パートごとに音量・ミュートを変えられます（自分のパートを消してマイナスワン練習）。"
+                  : "「ステムで再生」にすると、下の各パートの音量が効きます。"}
+                {autoStemParts.length > 0 && ` 自動分離：${autoStemParts.map(stemPartLabel).join("・")}`}
+              </span>
+            </div>
+          )}
+
           <div className="stem-volume-grid">
-            {Object.entries(stemVolumes).map(([part, volume]) => {
+            {Object.entries(stemVolumes).filter(([part]) => stemPartsAvailable.length === 0 || stemPartsAvailable.includes(part)).map(([part, volume]) => {
               const isMuted = Boolean(stemMuted[part]);
               return (
                 <div className={`stem-mixer-card ${isMuted ? "muted" : ""}`} key={part}>

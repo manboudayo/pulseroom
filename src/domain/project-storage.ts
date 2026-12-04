@@ -1,5 +1,5 @@
 // [役割] 曲データをブラウザに保存・復元する（壊れたデータは安全な初期値に戻す）
-import type { AudioMetaSummary, ChordCandidates, ManualRhythmOverrides, RhythmAnalysis, SongProject, TrackAsset } from "./music";
+import type { AudioMetaSummary, ChordCandidates, ManualRhythmOverrides, ManualTimeline, RhythmAnalysis, SongProject, TrackAsset } from "./music";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -89,6 +89,9 @@ export function restoreProject(value: unknown, fallback: SongProject): SongProje
     sections: Array.isArray(value.sections) ? value.sections : fallback.sections,
     rhythm: rhythmValue(value.rhythm, fallback.rhythm),
     manualRhythmOverrides: restoreManualOverrides(value.manualRhythmOverrides),
+    manualTimeline: isRecord(value.manualTimeline) && Array.isArray(value.manualTimeline.meterRows) && Array.isArray(value.manualTimeline.tempoRows)
+      ? (value.manualTimeline as unknown as ManualTimeline)
+      : null,
     audioMeta: isRecord(value.audioMeta) ? (value.audioMeta as unknown as AudioMetaSummary) : null,
     futureCodes: Array.isArray(value.futureCodes) ? value.futureCodes : fallback.futureCodes,
     chordCandidates: isRecord(value.chordCandidates) && Array.isArray(value.chordCandidates.chords) ? (value.chordCandidates as unknown as ChordCandidates) : null,

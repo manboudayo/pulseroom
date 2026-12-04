@@ -48,7 +48,9 @@ export function decodeAudioEnvelope(file, options = {}) {
   let fineFill = 0;
 
   return new Promise((resolve, reject) => {
-    const child = spawn(ffmpegPath, ["-v", "error", "-i", file, "-f", "f32le", "-ac", "1", "-ar", String(sampleRate), "pipe:1"], { stdio: ["ignore", "pipe", "pipe"] });
+    // Optional ffmpeg audio filter (e.g. "highpass=f=5000") to measure one frequency band.
+    const filterArgs = typeof options.filter === "string" && /^[a-z0-9=,.:_ -]+$/i.test(options.filter) ? ["-af", options.filter] : [];
+    const child = spawn(ffmpegPath, ["-v", "error", "-i", file, ...filterArgs, "-f", "f32le", "-ac", "1", "-ar", String(sampleRate), "pipe:1"], { stdio: ["ignore", "pipe", "pipe"] });
     const envelope = [];
     let carry = Buffer.alloc(0);
     let total = 0;

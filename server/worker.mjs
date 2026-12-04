@@ -5,10 +5,17 @@
 // the main audio and confirmed stems. Onset evidence, final tempo confidence and
 // stem separation are not implemented and remain explicitly non-final.
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { join } from "node:path";
 import { decodeAudioEnvelope } from "./audio-envelope.mjs";
 import { analysisInputAssetIds, analysisRevision, sameAnalysisInputs, selectAnalysisTargets } from "./analysis-inputs.mjs";
 import { analyzeRhythmSources } from "./rhythm-analysis.mjs";
 import { buildChordCandidates, CHORD_SAMPLE_RATE, decodeAudioPcm } from "./chord-candidates.mjs";
+import { analyzeMeterAndTempo } from "./meter-analysis.mjs";
+import { separateStems, stemSeparationConfig } from "./stem-separation.mjs";
+
+const BAND_SOURCES = [["band_high", "highpass=f=5000,highpass=f=5000"], ["band_low", "lowpass=f=120,lowpass=f=120"]];
 
 export const PENDING_STAGES = ["tempo-map", "beat-grid", "stem-separation", "forced-alignment", "realtime-follow"];
 
@@ -58,9 +65,35 @@ function summarize(raw) {
   };
 }
 
-export function createWorker({ getStore, persistStore, storage, ffprobePath = "ffprobe", ffmpegPath = "ffmpeg", maxAttempts = 3, intervalMs = 5000 }) {
+export function createWorker({ getStore, persistStore, storage, ffprobePath = "ffprobe", ffmpegPath = "ffmpeg", maxAttempts = 3, intervalMs = 5000, stemSeparation = stemSeparationConfig(), separate = separateStems }) {
   let running = false;
   const now = () => new Date().toISOString();
+
+  async function removeStored(list) {
+    for (const item of list ?? []) if (item?.storageKey) await storage.remove(item.storageKey).catch(() => undefined);
+  }
+
+  /** Encode each separated stem to AAC and save it; returns asset-like records (kind "auto_stem"). */
+  async function storeAutoStems(song, main, separated) {
+    const stored = [];
+    try {
+      for (const stem of separated.stems) {
+        const id = randomUUID();
+        const name = `auto-${stem.part}.m4a`;
+        const encoded = join(separated.dir, `${id}.m4a`);
+        await new Promise((resolve, reject) => {
+          execFile(ffmpegPath, ["-v", "error", "-y", "-i", stem.path, "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", encoded], { timeout: 10 * 60 * 1000 }, (error) => (error ? reject(new Error("stem_encode_failed")) : resolve()));
+        });
+        const storageKey = storage.keyFor(song.id, id, name);
+        const { bytes } = await storage.put(storageKey, createReadStream(encoded), 200 * 1024 * 1024, "audio/mp4");
+        stored.push({ id, name, kind: "auto_stem", part: stem.part, mimeType: "audio/mp4", bytes, storageKey, model: separated.model, sourceAssetId: main.id, createdAt: now() });
+      }
+      return stored;
+    } catch (error) {
+      await removeStored(stored);
+      throw error;
+    }
+  }
 
   async function update(job, fields) { Object.assign(job, fields, { updatedAt: now() }); await persistStore(); }
   const alive = (job, song) => getStore().jobs.includes(job) && getStore().songs.includes(song) && job.status !== "superseded";
@@ -106,6 +139,14 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         const localPath = await resolveLocalPath(target.asset.storageKey);
         const decoded = await decodeAudioEnvelope(localPath, { ffmpegPath, sampleRate: 48_000, frameSamples: 480, fineHopSamples: 24, maxSeconds: 15 * 60 });
         fineRhythmSources.push({ label: target.label, envelope: decoded.envelope, frameSec: decoded.frameSec, fine: decoded.fine, fineHopSec: decoded.fineHopSec });
+        if (target.label === "main") {
+          // Band-split onsets of the mix: hi-hat/snare attacks (high) and kick (low) mark the
+          // beat more cleanly than the full mix, which also carries vocals and pads.
+          for (const [label, filter] of BAND_SOURCES) {
+            const band = await decodeAudioEnvelope(localPath, { ffmpegPath, sampleRate: 48_000, frameSamples: 480, fineHopSamples: 24, maxSeconds: 15 * 60, filter });
+            fineRhythmSources.push({ label, envelope: band.envelope, frameSec: band.frameSec, fine: band.fine, fineHopSec: band.fineHopSec });
+          }
+        }
         const coarse = downsampleEnvelope(decoded.envelope, 10);
         featureSources[target.label] = {
           assetId: target.asset.id,
@@ -117,6 +158,38 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
           envelope: coarse,
         };
       }
+      // Automatic stems (optional): used for this analysis only, then deleted. A part the user
+      // uploaded wins over its separated version. Failure is a warning, never a failed job.
+      let autoStems = null;
+      let storedAutoStems = null;
+      if (stemSeparation) {
+        await update(job, { stage: "stem-separation", progress: 93 });
+        const startedAt = Date.now();
+        let separated = null;
+        try {
+          separated = await separate(await resolveLocalPath(main.storageKey), stemSeparation);
+          const uploaded = new Set(targets.map((target) => target.label));
+          const used = [];
+          for (const stem of separated.stems) {
+            if (uploaded.has(stem.part)) continue;
+            const decoded = await decodeAudioEnvelope(stem.path, { ffmpegPath, sampleRate: 48_000, frameSamples: 480, fineHopSamples: 24, maxSeconds: 15 * 60 });
+            fineRhythmSources.push({ label: stem.part, envelope: decoded.envelope, frameSec: decoded.frameSec, fine: decoded.fine, fineHopSec: decoded.fineHopSec });
+            used.push(stem.part);
+          }
+          autoStems = { model: separated.model, parts: used, seconds: Number(((Date.now() - startedAt) / 1000).toFixed(1)) };
+          // Keep every separated part for practice playback (AAC 128 kbps stereo, ~4 MB per 4 min).
+          try {
+            storedAutoStems = await storeAutoStems(song, main, separated);
+          } catch (error) {
+            warnings.push(`分離したステムの保存に失敗しました（${error instanceof Error ? error.message : "unknown_error"}）`);
+          }
+        } catch (error) {
+          warnings.push(`自動ステム分離に失敗しました（${error instanceof Error ? error.message : "unknown_error"}）`);
+        } finally {
+          await separated?.cleanup?.();
+        }
+        if (!alive(job, song)) { await removeStored(storedAutoStems); return; }
+      }
       const rhythm = analyzeRhythmSources(fineRhythmSources, results.main.durationSec, { sampleRate: results.main.sampleRate ?? 48_000 });
       // Chord candidates are optional: a failure here becomes a warning, never a failed job.
       let chordCandidates = null;
@@ -124,22 +197,36 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         await update(job, { stage: "auto-chords", progress: 96 });
         const pcm = await decodeAudioPcm(await resolveLocalPath(main.storageKey), { ffmpegPath, sampleRate: CHORD_SAMPLE_RATE, maxSeconds: 15 * 60 });
         chordCandidates = { sourceAssetId: main.id, ...buildChordCandidates(pcm, CHORD_SAMPLE_RATE, { beats: rhythm?.beatGrid?.beats ?? [], generatedAt: now() }) };
+        // Meter and tempo timetables (candidates; the user can correct them in the app).
+        try {
+          const timetables = analyzeMeterAndTempo(pcm, CHORD_SAMPLE_RATE, rhythm, results.main.durationSec ?? 0);
+          if (timetables) { rhythm.meterMap = timetables.meterMap; rhythm.tempoTimeline = timetables.tempoTimeline; }
+        } catch (error) {
+          warnings.push(`拍子・テンポの時間表の推定に失敗しました（${error instanceof Error ? error.message : "unknown_error"}）`);
+        }
       } catch (error) {
         warnings.push(`コード候補の推定に失敗しました（${error instanceof Error ? error.message : "unknown_error"}）`);
       }
-      if (!alive(job, song)) return;
+      if (!alive(job, song)) { await removeStored(storedAutoStems); return; }
       const currentRevision = analysisRevision(song);
       const currentInputAssetIds = analysisInputAssetIds(song);
       if (currentRevision !== job.analysisRevision || !sameAnalysisInputs(currentInputAssetIds, job.inputAssetIds)) {
+        await removeStored(storedAutoStems);
         await update(job, { status: "superseded", error: "analysis_input_changed", finishedAt: now() });
         return;
       }
-      song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, warnings };
+      if (storedAutoStems) {
+        const previous = song.autoStems ?? [];
+        song.autoStems = storedAutoStems;
+        await persistStore();
+        await removeStored(previous);
+      }
+      song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, autoStems, warnings };
       song.audioFeatures = { version: 1, method: "ffmpeg-f32le-rms-peak", generatedAt: now(), sources: featureSources };
       song.rhythm = rhythm;
       song.chordCandidates = chordCandidates;
       song.updatedAt = now();
-      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, rhythmCandidate: true, chordCandidates: Boolean(chordCandidates), pending: PENDING_STAGES, warnings } });
+      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, rhythmCandidate: true, chordCandidates: Boolean(chordCandidates), pending: stemSeparation ? PENDING_STAGES.filter((stage) => stage !== "stem-separation") : PENDING_STAGES, warnings } });
     } catch (error) {
       if (!getStore().jobs.includes(job) || job.status === "superseded") return;
       const code = error instanceof Error ? error.message : "unknown_error";

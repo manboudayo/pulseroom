@@ -26,6 +26,7 @@ import {
 import { assetKindForFile, makeInitialProject, parseLyrics } from "./lib/lyrics";
 import { byStart, cursorAt } from "./lib/practice-cursor";
 import { adoptChordCandidates } from "./lib/chord-candidates";
+import { activeTimeline, timelineBeats, timelineFromAnalysis } from "./lib/timeline";
 import { applyManualRhythmOverrides } from "./lib/rhythm";
 import { useViewportLayout } from "./lib/viewport";
 
@@ -79,6 +80,11 @@ export default function App() {
   });
   const [stemMuted, setStemMuted] = useState<Record<string, boolean>>({});
   const [stemUrls, setStemUrls] = useState<Record<string, string>>({});
+  // null = automatic: play the stems when they make up the whole song (drums, bass, vocal, other).
+  const [stemPlaybackChoice, setStemPlaybackChoice] = useState<boolean | null>(null);
+  const stemPartsAvailable = useMemo(() => Object.keys(stemUrls).filter((part) => stemUrls[part]), [stemUrls]);
+  const fullStemSet = ["drums", "bass", "vocal", "other"].every((part) => stemPartsAvailable.includes(part));
+  const stemPlaybackOn = stemPartsAvailable.length > 0 && (stemPlaybackChoice ?? fullStemSet);
   const [assetPreviewUrls, setAssetPreviewUrls] = useState<Record<string, string>>({});
   const [selectedStemParts, setSelectedStemParts] = useState<SelectableStemPart[]>(
     () => (project.confirmedStemParts?.filter((part) => part !== "mix") as SelectableStemPart[] | undefined) ?? DEFAULT_STEM_PARTS,
@@ -133,12 +139,18 @@ export default function App() {
 
   // The click alone switches to the tempo-following grid; every display keeps the constant grid.
   const tempoFollowAvailable = Boolean(effectiveRhythm.variableBeatGrid && effectiveRhythm.variableBeatGrid.length >= 2);
-  const clickRhythm = useMemo(
-    () => (followTempo && tempoFollowAvailable && effectiveRhythm.variableBeatGrid
-      ? { ...effectiveRhythm, beatGrid: effectiveRhythm.variableBeatGrid }
-      : effectiveRhythm),
-    [followTempo, tempoFollowAvailable, effectiveRhythm],
+  // Click source, in priority order: the user's corrected timetable → tempo-following grid (if on) → constant grid.
+  const autoTimeline = useMemo(() => timelineFromAnalysis(effectiveRhythm), [effectiveRhythm]);
+  const timeline = useMemo(() => activeTimeline(project.manualTimeline, autoTimeline), [project.manualTimeline, autoTimeline]);
+  const timelineGrid = useMemo(
+    () => (timeline.manual ? timelineBeats(timeline, project.durationSec || effectiveRhythm.durationSec, effectiveRhythm.sampleRate) : []),
+    [timeline, project.durationSec, effectiveRhythm.durationSec, effectiveRhythm.sampleRate],
   );
+  const clickRhythm = useMemo(() => {
+    if (timelineGrid.length >= 2) return { ...effectiveRhythm, beatGrid: timelineGrid };
+    if (followTempo && tempoFollowAvailable && effectiveRhythm.variableBeatGrid) return { ...effectiveRhythm, beatGrid: effectiveRhythm.variableBeatGrid };
+    return effectiveRhythm;
+  }, [timelineGrid, followTempo, tempoFollowAvailable, effectiveRhythm]);
   const playback = usePlayback({
     audioUrl,
     durationSec: project.durationSec,
@@ -151,6 +163,7 @@ export default function App() {
     stemUrls,
     stemVolumes,
     stemMuted,
+    stemPlayback: stemPlaybackOn,
     audioContextRef,
   });
   const { audioRef, currentTime, isPlaying, togglePlayback, seekTo } = playback;
@@ -552,6 +565,11 @@ export default function App() {
             onStartAnalysis={() => void startAnalysis()}
             onRetryJob={() => void handleRetryJob()}
             onUpdateManualOverrides={handleUpdateManualOverrides}
+            timeline={timeline}
+            autoTimeline={autoTimeline}
+            currentTime={currentTime}
+            onSeekTo={seekTo}
+            onUpdateTimeline={(next) => updateProject({ manualTimeline: next })}
           />
         )}
 
@@ -606,6 +624,10 @@ export default function App() {
               setStemVolumes((prev) => ({ ...prev, [part]: v }));
             }}
             onToggleStemMute={(part) => setStemMuted((prev) => ({ ...prev, [part]: !prev[part] }))}
+            stemPartsAvailable={stemPartsAvailable}
+            autoStemParts={(project.autoStems ?? []).map((stem) => stem.part).filter((part) => !project.stems.some((s) => s.part === part) && stemPartsAvailable.includes(part))}
+            stemPlayback={stemPlaybackOn}
+            onToggleStemPlayback={() => setStemPlaybackChoice(!stemPlaybackOn)}
             onToggleMic={() => {
               if (micStatus === "ready") stopMicrophone();
               else void startMicrophone();
