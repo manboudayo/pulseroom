@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { SongProject } from "../domain/music";
+import type { ChordCandidate, SongProject } from "../domain/music";
+import { isAdopted } from "../lib/chord-candidates";
 import { sectionColors, sectionKindLabel, sectionTemplates } from "../lib/lyrics";
 import { formatTime } from "../lib/rhythm";
 
@@ -23,6 +24,7 @@ interface LyricsViewProps {
   onAlignLyrics: () => void;
   onAddCodeEvent: () => void;
   onDeleteCodeEvent: (id: string) => void;
+  onAdoptChordCandidates: (chords: ChordCandidate[]) => void;
   onSeekTo: (timeSec: number) => void;
 }
 
@@ -46,8 +48,11 @@ export function LyricsView({
   onAlignLyrics,
   onAddCodeEvent,
   onDeleteCodeEvent,
+  onAdoptChordCandidates,
   onSeekTo,
 }: LyricsViewProps) {
+  const candidates = project.chordCandidates ?? null;
+  const pendingCandidates = candidates ? candidates.chords.filter((chord) => !isAdopted(project.futureCodes, chord)) : [];
   const [displayMode, setDisplayMode] = useState<"edit" | "portrait-sheet" | "landscape-sheet">("edit");
   const sectionIndexForLyric = (lyricId: string) =>
     project.sections.findIndex((section) => section.lyricLineIds.includes(lyricId));
@@ -276,9 +281,51 @@ export function LyricsView({
                   <p className="kicker">CHORDS / FUTURE CODES</p>
                   <h3>コードを仮登録</h3>
                 </div>
-                <span className="badge neutral">手入力・保存準備済み</span>
+                <span className="badge neutral">手入力＋推定候補</span>
               </div>
-              <p className="hint">自動コード推定は後で解析ジョブへ接続します。今は耳コピしたコード名と開始・終了秒を先に保存できます。</p>
+              <p className="hint">耳コピしたコード名と開始・終了秒を保存できます。解析を実行すると、音源から推定したコードが下に「候補」として出るので、合っているものだけ採用してください。</p>
+              {candidates && (
+                <div className="chord-candidates">
+                  <div className="chord-candidates-head">
+                    <strong>音源からの推定候補 {candidates.chords.length}件</strong>
+                    <span className="badge review">候補（未確定）</span>
+                    {candidates.chords.length > 0 && (
+                      <button
+                        type="button"
+                        className="tiny-button"
+                        disabled={pendingCandidates.length === 0}
+                        onClick={() => onAdoptChordCandidates(pendingCandidates)}
+                      >
+                        {pendingCandidates.length === 0 ? "すべて採用済み" : `未採用の${pendingCandidates.length}件をすべて採用`}
+                      </button>
+                    )}
+                  </div>
+                  {candidates.chords.length === 0 ? (
+                    <p className="hint">はっきりしたコードは見つかりませんでした。</p>
+                  ) : (
+                    <div className="code-list candidate-list">
+                      {candidates.chords.map((chord) => {
+                        const adopted = isAdopted(project.futureCodes, chord);
+                        return (
+                          <div className={`code-row${adopted ? " adopted" : ""}`} key={`${chord.name}-${chord.startSec}`}>
+                            <button type="button" className="chord-seek" onClick={() => onSeekTo(chord.startSec)} title="この位置へ移動">
+                              <strong>{chord.name}</strong>
+                            </button>
+                            <div className="code-row-right">
+                              <span>
+                                {formatTime(chord.startSec)} – {formatTime(chord.endSec)} ・ 確度 {Math.round(chord.confidence * 100)}%
+                              </span>
+                              <button type="button" className="tiny-button" disabled={adopted} onClick={() => onAdoptChordCandidates([chord])}>
+                                {adopted ? "採用済み" : "採用"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="code-form">
                 <input
                   aria-label="コード名"
@@ -310,7 +357,10 @@ export function LyricsView({
                 <div className="code-list">
                   {project.futureCodes.map((code) => (
                     <div className="code-row" key={code.id}>
-                      <strong>{code.name}</strong>
+                      <strong>
+                        {code.name}
+                        {code.source === "audio_model" && <span className="badge neutral code-source">推定</span>}
+                      </strong>
                       <div className="code-row-right">
                         <span>
                           {code.startSec === null ? "開始未設定" : formatTime(code.startSec)} – {code.endSec === null ? "終了未設定" : formatTime(code.endSec)}

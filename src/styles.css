@@ -1691,6 +1691,51 @@ textarea.lyrics-input {
   font-size: 0.82rem;
 }
 
+.chord-candidates {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px dashed var(--line);
+}
+
+.chord-candidates-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.chord-candidates-head .tiny-button {
+  margin-left: auto;
+}
+
+.candidate-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.code-row.adopted {
+  opacity: 0.55;
+}
+
+.chord-seek {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+.code-source {
+  margin-left: 8px;
+  font-size: 0.7rem;
+}
+
+.tiny-button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
 /* ===== Attachment Preview Modal ===== */
 .modal-backdrop {
   position: fixed;

@@ -142,6 +142,24 @@ export interface FutureCodeEvent {
   source: "user" | "image_ocr" | "audio_model";
 }
 
+/** One chord suggested by the analysis job (chroma + templates). A candidate, not a transcription. */
+export interface ChordCandidate {
+  name: string;
+  startSec: number;
+  endSec: number;
+  confidence: number;
+}
+
+export interface ChordCandidates {
+  version: number;
+  status: "candidate";
+  method: string;
+  sourceAssetId?: string;
+  beatAligned: boolean;
+  generatedAt: string;
+  chords: ChordCandidate[];
+}
+
 export interface SongProject {
   id: string;
   title: string;
@@ -158,6 +176,7 @@ export interface SongProject {
   manualRhythmOverrides?: ManualRhythmOverrides | null;
   audioMeta?: AudioMetaSummary | null;
   futureCodes: FutureCodeEvent[];
+  chordCandidates?: ChordCandidates | null;
   analysisJobId: string | null;
   confirmedStemParts?: StemPart[];
   instrumentConfirmationStatus?: "pending" | "confirmed";
