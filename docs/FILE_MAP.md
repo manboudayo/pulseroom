@@ -42,11 +42,15 @@
 |---|---|---|---|---|
 | `analysis-inputs.mjs` | 解析に使う音源（メイン＋確認済みステム）の選び方と、入力が変わったかの判定 | — | `routes/assets.mjs` `routes/jobs.mjs` `routes/songs.mjs` `worker.mjs` | — |
 | `audio-envelope.mjs` | ffmpeg で音源をデコードし、10msごとのエネルギー列と0.5msごとの細かいエネルギー列を作る | — | `worker.mjs` | `node:child_process` |
-| `beat-timing.mjs` | サブms精度の拍合わせ（オンセット補正・ロバスト回帰・ノリの分離・厳格判定・テンポ変化の当てはめ） | `stats.mjs` | `rhythm-analysis.mjs` | — |
+| `beat-features.mjs` | 各パルス（8分音符など）が「小節の頭らしいか」を音から数値にする（低音の立ち上がり・和音の変化・全体の立ち上がり） | `chord-estimation.mjs` `stats.mjs` | `meter-analysis.mjs` | — |
+| `beat-timing.mjs` | サブms精度の拍合わせ（オンセット補正・ロバスト回帰・ノリの分離・厳格判定・テンポ変化の当てはめ） | `stats.mjs` | `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
 | `chord-candidates.mjs` | 解析ジョブ用：メイン音源をデコードしてコード候補（未確定）を作る | `chord-estimation.mjs` | `worker.mjs` | `node:child_process` |
-| `chord-estimation.mjs` | 音からコードを推定する計算（クロマ → 24種のテンプレート → Viterbi で平滑化） | — | `chord-candidates.mjs` `tools/chord-eval.mjs` | — |
+| `chord-estimation.mjs` | 音からコードを推定する計算（クロマ → 24種のテンプレート → Viterbi で平滑化） | — | `beat-features.mjs` `chord-candidates.mjs` `tools/chord-eval.mjs` | — |
+| `meter-analysis.mjs` | 拍子タイムテーブルとテンポタイムテーブルを作る（8分音符の拍の列 → 小節の頭らしさ → 拍子の推定） | `beat-features.mjs` `beat-timing.mjs` `meter-map.mjs` `pulse-tracker.mjs` `stats.mjs` | — | — |
+| `meter-map.mjs` | パルス列とアクセントから小節の区切りと拍子の時間表を推定する | — | `meter-analysis.mjs` | — |
+| `pulse-tracker.mjs` | テンポが徐々に変わっても拍（パルス）を追いかけて、1つずつの時刻とBPMを出す | — | `meter-analysis.mjs` | — |
 | `rhythm-analysis.mjs` | リズム解析の本体（オンセット検出 → テンポ候補 → 拍グリッド → 10秒検証 → テンポ追従の拍） | `beat-timing.mjs` `stats.mjs` `tempo-map.mjs` `variable-beat-grid.mjs` | `worker.mjs` | — |
-| `stats.mjs` | 中央値・パーセンタイルなど、解析で共通に使う統計の小道具 | — | `beat-timing.mjs` `rhythm-analysis.mjs` | — |
+| `stats.mjs` | 中央値・パーセンタイルなど、解析で共通に使う統計の小道具 | — | `beat-features.mjs` `beat-timing.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
 | `tempo-map.mjs` | テンポが変わる大まかな区間を見つける（細かい位置は beat-timing.mjs が決め直す） | — | `rhythm-analysis.mjs` | — |
 | `variable-beat-grid.mjs` | 区間ごとのテンポから拍を並べる（beat-timing.mjs の当てはめが失敗したときの予備） | — | `rhythm-analysis.mjs` | — |
 | `worker.mjs` | 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない | `analysis-inputs.mjs` `audio-envelope.mjs` `chord-candidates.mjs` `rhythm-analysis.mjs` | `index.mjs` | `node:child_process` |
@@ -64,6 +68,7 @@
 |---|---|---|---|---|
 | `scripts/file-map.mjs` | docs/FILE_MAP.md（ファイル対応表）を作る。各ファイル1行目の「// [役割]」と import 文から自動生成する | — | — | `node:fs` `node:path` `node:url` |
 | `tools/chord-eval.mjs` | 開発用コマンド：コード推定の正解率を測る（node server/tools/chord-eval.mjs 音源 正解.json） | `chord-estimation.mjs` | — | `node:child_process` `node:fs` `node:path` `node:url` |
+| `tools/synth-song.mjs` | 開発用：拍子とテンポの正解が分かっている合成曲（音声＋正解の時間表）を作る | — | — | `node:fs` `node:path` `node:url` |
 
 ## 画面：入口と型
 
@@ -85,6 +90,7 @@
 | `components/DashboardView.tsx` | 画面: 曲ワークスペース（音源・資料のアップロード、YouTube取込、プレビュー） | `domain/app-state.ts` `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | `react` |
 | `components/LyricsView.tsx` | 画面: 歌詞・セクション・コード（タイミング編集、自動推定、コード候補の採用） | `domain/music.ts` `lib/chord-candidates.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | `react` |
 | `components/PracticeView.tsx` | 画面: 練習プレイヤー（歌詞・コード表示、クリック、テンポ追従、ループ、ステム音量） | `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` `lib/viewport.ts` | `App.tsx` | `react` |
+| `components/TimelineTables.tsx` | 画面: 拍子タイムテーブルとテンポタイムテーブル（ms の小数点以下まで） | — | — | — |
 | `components/TopBar.tsx` | 画面: 上部バー（BPM・保存状態・ログアウト・タブ切り替え） | `domain/app-state.ts` `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | — |
 
 ## 画面：状態と処理（hooks）

@@ -342,6 +342,8 @@ export function fitVariableGrid(onsets, segments, durationSec, options = {}) {
   const pieceStart = (i) => {
     if (i === 0) return 0;
     const first = snap(fits[i], changes[i - 1].firstB);
+    // A beat on both grids is where the new tempo's first interval begins.
+    if (Math.abs(first - snap(fits[i - 1], first)) < MATCH_FRACTION * 0.5 * fits[i].periodSec) return first;
     let before = 0;
     for (const beat of beats) { if (beat.timeSec < first - 1e-6) before = beat.timeSec; else break; }
     return before;
@@ -356,4 +358,29 @@ export function fitVariableGrid(onsets, segments, durationSec, options = {}) {
       confidence: segs[i].confidence ?? null,
     })),
   };
+}
+
+/**
+ * Pulse grid at `subdivision` × the beat rate (2 = eighth notes when the beat is a quarter).
+ * Odd meters (7/8, 5/8 …) shift a quarter-note grid by half a beat every bar, but the eighth
+ * pulse stays regular, so meter detection works on this grid. Uses the piecewise fit when the
+ * tempo changes. Returns { pulses: [{ timeSec, bpm }], segments } or null.
+ */
+export function fitPulseGrid(onsets, tempo, durationSec, subdivision = 2) {
+  const list = (Array.isArray(onsets) ? onsets : []).filter((o) => Number.isFinite(o?.timeSec));
+  if (list.length < 8 || !(durationSec > 0) || !(subdivision >= 1)) return null;
+  const segments = (tempo?.segments ?? []).filter((s) => s?.bpm > 0);
+  if (segments.length >= 2) {
+    const fitted = fitVariableGrid(list, segments.map((s) => ({ ...s, bpm: s.bpm * subdivision })), durationSec);
+    if (fitted) return { pulses: fitted.beats.map((b) => ({ timeSec: b.timeSec, bpm: b.bpm })), segments: fitted.segments };
+  }
+  const bpm = Number(tempo?.bpm) * subdivision;
+  const offset = Number(tempo?.offsetSec);
+  if (!(bpm > 0) || !Number.isFinite(offset)) return null;
+  const fit = fitBeatGrid(list, { bpm, offsetSec: offset }) ?? { bpm, periodSec: 60 / bpm, offsetSec: offset };
+  const pulses = [];
+  for (let t = fit.offsetSec; t <= durationSec + 1e-9 && pulses.length < 200_000; t += fit.periodSec) pulses.push({ timeSec: t, bpm: fit.bpm });
+  // Re-derive from the index to avoid summing rounding error over thousands of pulses.
+  for (let k = 0; k < pulses.length; k += 1) pulses[k].timeSec = fit.offsetSec + k * fit.periodSec;
+  return { pulses, segments: [{ startSec: 0, endSec: durationSec, bpm: fit.bpm, confidence: null }] };
 }
