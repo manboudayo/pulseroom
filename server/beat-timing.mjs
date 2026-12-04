@@ -138,7 +138,7 @@ export function feelLabel(feelMs) {
   return "on_beat";
 }
 
-const ANCHOR_PRIORITY = ["drums", "full_mix", "guitar", "piano", "bass", "synth", "other", "strings", "vocal"];
+const ANCHOR_PRIORITY = ["drums", "band_high", "full_mix", "band_low", "guitar", "piano", "bass", "synth", "other", "strings", "vocal"];
 function anchorPriority(label) {
   const index = ANCHOR_PRIORITY.indexOf(label);
   return index === -1 ? ANCHOR_PRIORITY.length : index;

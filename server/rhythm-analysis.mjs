@@ -321,6 +321,52 @@ function preferDoubleTempo(candidates, consensusOnsets, maxBpm) {
   return beatCoverage(double.bpm, consensusOnsets) >= 0.8 ? double : null;
 }
 
+/**
+ * Tempo octave: autocorrelation peaks equally at 1, 2 and 3 beats (a 196 BPM song can read
+ * as 65 or 98). Every candidate and its ×½ ×⅓ ×2 ×3 relatives inside 55–220 BPM are scored by
+ * how many of their beats carry an onset, times a broad prior around 120 BPM.
+ */
+export function chooseBeatLevel(candidates, consensusOnsets) {
+  const pool = new Map();
+  for (const c of candidates.slice(0, 4)) {
+    for (const f of [1 / 3, 0.5, 2 / 3, 1, 1.5, 2, 3]) {
+      const bpm = c.bpm * f;
+      if (bpm < 55 || bpm > 220) continue;
+      const key = Math.round(bpm);
+      if (!pool.has(key)) pool.set(key, { ...c, bpm, relation: f === 1 ? c.relation : `x${Number(f.toFixed(3))}` });
+    }
+  }
+  const scored = [...pool.values()].map((c) => {
+    const { precision, recall } = beatAgreement(c.bpm, consensusOnsets);
+    const f = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+    const prior = Math.exp(-0.5 * (Math.log2(c.bpm / 120) / 1.0) ** 2);
+    return { c, score: f * prior, precision, recall };
+  });
+  if (process.env.PULSEROOM_DEBUG_TEMPO) console.error("beat level", JSON.stringify(scored.map((x) => [Math.round(x.c.bpm * 100) / 100, +x.precision.toFixed(3), +x.recall.toFixed(3), +x.score.toFixed(3)])));
+  return scored.reduce((best, x) => (x.score > best.score ? x : best), { c: candidates[0], score: -1 }).c;
+}
+
+/**
+ * How well a beat grid at `bpm` and the onsets agree: precision = share of beats that carry an
+ * onset, recall = share of onsets that sit on a beat. Coverage alone favours slow grids
+ * (fewer beats to fill); recall alone favours fast ones; their F-measure balances the two.
+ */
+function beatAgreement(bpm, consensusOnsets) {
+  const period = 60 / bpm;
+  const offset = estimateBeatOffsetSec(bpm, consensusOnsets);
+  const times = consensusOnsets.map((o) => o.timeSec);
+  if (times.length < 4) return { precision: 0, recall: 0 };
+  const first = Math.min(...times);
+  const last = Math.max(...times);
+  const hit = new Set();
+  let onBeat = 0;
+  for (const t of times) {
+    const k = Math.round((t - offset) / period);
+    if (Math.abs(t - (offset + k * period)) <= 0.1 * period) { hit.add(k); onBeat += 1; }
+  }
+  return { precision: hit.size / Math.max(1, Math.floor((last - first) / period) + 1), recall: onBeat / times.length };
+}
+
 /** Find the beat phase offset (0..beatSec) that best aligns a beat grid to consensus onsets. */
 export function estimateBeatOffsetSec(bpm, consensusOnsets) {
   const tempo = Number(bpm);
@@ -439,7 +485,7 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
     };
   }
 
-  const selected = preferDoubleTempo(candidates, consensusOnsets, 220) ?? candidates[0];
+  const selected = chooseBeatLevel(candidates, consensusOnsets);
   const coarse = refineTempoAndOffset(selected.bpm, consensusOnsets);
   // Fine fit: the steadiest source anchors the grid; the others' consistent offset is feel.
   const bySource = {};

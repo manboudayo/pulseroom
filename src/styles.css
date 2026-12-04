@@ -1947,3 +1947,48 @@ textarea.lyrics-input {
     width: 44px;
   }
 }
+
+/* TimelineTables（拍子・テンポのタイムテーブル） */
+.timeline-tables {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.timeline-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+
+.timeline-table th {
+  text-align: left;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.timeline-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.timeline-table tbody tr {
+  cursor: pointer;
+}
+
+.timeline-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.timeline-table tbody tr.active {
+  background: rgba(54, 212, 183, 0.14);
+  border-left: 3px solid var(--accent);
+}
+
+@media (max-width: 600px) {
+  .timeline-table th:nth-child(3),
+  .timeline-table td:nth-child(3) {
+    display: none;
+  }
+}
