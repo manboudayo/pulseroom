@@ -158,6 +158,28 @@ export function joinHalfBars(bars) {
 }
 
 /**
+ * Runs of consecutive 7-eighth bars are written two at a time as one 7/4 bar (14 eighths):
+ * a seven-beat riff repeats every 14 eighths, so the pair is the real bar. An odd run keeps
+ * its last bar as a single 7/8. Bars that are not back to back never join, and every other
+ * bar passes through unchanged (start/end times and pulse indexes are preserved).
+ */
+export function joinSevenPairs(bars) {
+  const out = [];
+  let i = 0;
+  while (i < bars.length) {
+    let end = i;
+    while (end < bars.length && bars[end].length === 7 && (end === i || bars[end].startIndex === bars[end - 1].startIndex + 7)) end += 1;
+    const run = end - i;
+    if (run === 0) { out.push(bars[i]); i += 1; continue; }
+    let j = i;
+    for (; j + 1 < end; j += 2) out.push({ ...bars[j], length: 14, endSec: bars[j + 1].endSec });
+    if (j < end) out.push(bars[j]);
+    i = end;
+  }
+  return out;
+}
+
+/**
  * pcm: mono Float32Array; rhythm: song.rhythm from analyzeRhythmSources.
  * Returns { meterMap, tempoTimeline } (both candidates for review) or null.
  */
@@ -177,7 +199,7 @@ export function analyzeMeterAndTempo(pcm, sampleRate, rhythm, durationSec) {
   // pass 2 charges bars that start on the other parity, so a stray 5/8 cannot shift the rest.
   const firstPass = estimateMeterMap(accentPulses, { pulseUnit: 8 });
   const meter = estimateMeterMap(accentPulses, { pulseUnit: 8, beatParity: downbeatParity(firstPass.bars), offbeatPenalty: OFFBEAT_PENALTY, repeatWeight: REPEAT_WEIGHT });
-  meter.bars = joinHalfBars(meter.bars);
+  meter.bars = joinSevenPairs(joinHalfBars(meter.bars));
   const bars = meter.bars.map((b) => {
     const { numerator, denominator } = barMeter(b.length, (p) => accents[b.startIndex + p]?.onset ?? 0);
     return { startSec: round6(b.startSec), endSec: round6(Math.min(b.endSec, durationSec)), pulses: b.length, numerator, denominator };

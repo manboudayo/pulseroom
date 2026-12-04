@@ -280,6 +280,42 @@ test("joinHalfBars joins 2/4 pairs only in a 4/4 song", async () => {
   assert.deepEqual(joinHalfBars(fiveFour).map((b) => b.length), [10, 10, 4, 4, 10]);
 });
 
+test("joinSevenPairs writes 7/8 pairs as 7/4, keeps an odd leftover and leaves other bars alone", async () => {
+  const { joinSevenPairs, joinHalfBars, meterSegments, barMeter } = await import("../meter-analysis.mjs");
+  const mk = (lengths, gapAfter = -1) => {
+    let at = 0;
+    return lengths.map((length, n) => {
+      const b = { startIndex: at, length, startSec: at * 0.25, endSec: (at + length) * 0.25 };
+      at += length + (n === gapAfter ? 1 : 0);
+      return b;
+    });
+  };
+  // 4 sevens → 2 x 14
+  assert.deepEqual(joinSevenPairs(mk([8, 7, 7, 7, 7, 8])).map((b) => b.length), [8, 14, 14, 8]);
+  // 3 sevens → 14 + 7 (the leftover is the last bar)
+  assert.deepEqual(joinSevenPairs(mk([8, 7, 7, 7, 8])).map((b) => b.length), [8, 14, 7, 8]);
+  // a single 7, other lengths, 5/4 and 9/8 untouched
+  assert.deepEqual(joinSevenPairs(mk([8, 7, 8, 10, 9, 6])).map((b) => b.length), [8, 7, 8, 10, 9, 6]);
+  // two runs separated by a 4/4 bar are paired separately
+  assert.deepEqual(joinSevenPairs(mk([7, 7, 8, 7, 7, 7])).map((b) => b.length), [14, 8, 14, 7]);
+  // sevens that are not back to back (a gap in the pulse indexes) never join
+  assert.deepEqual(joinSevenPairs(mk([7, 7, 7], 0)).map((b) => b.length), [7, 14]);
+  // times and indexes: the joined bar starts where the first started and ends where the second ended
+  const src = mk([8, 7, 7, 8]);
+  const [, joined] = joinSevenPairs(src);
+  assert.equal(joined.startIndex, 8); assert.equal(joined.startSec, src[1].startSec); assert.equal(joined.endSec, src[2].endSec);
+  // pulses are conserved and bars stay contiguous
+  const out = joinSevenPairs(mk([7, 7, 7, 7, 7, 8, 7, 7]));
+  assert.equal(out.reduce((a, b) => a + b.length, 0), 7 * 7 + 8);
+  out.slice(1).forEach((b, n) => assert.equal(b.startIndex, out[n].startIndex + out[n].length));
+  // 14 eighths read as 7/4; the timetable row counts the joined bars
+  assert.deepEqual(barMeter(14, () => 0), { numerator: 7, denominator: 4 });
+  const rows = meterSegments(joinSevenPairs(mk([8, 7, 7, 7, 7, 7, 7, 8])).map((b) => ({ ...b, ...barMeter(b.length, () => 0) })));
+  assert.deepEqual(rows.map((r) => `${r.numerator}/${r.denominator}x${r.bars}`), ["4/4x1", "7/4x3", "4/4x1"]);
+  // the 2/4 → 4/4 join still works next to it
+  assert.deepEqual(joinSevenPairs(joinHalfBars(mk([8, 8, 4, 4, 8, 7, 7]))).map((b) => b.length), [8, 8, 8, 8, 14]);
+});
+
 test("offbeatPenalty keeps downbeats on the beat parity but allows a 7/8 pair", () => {
   // 4/4 bars (8 eighths) with one 7/8 pair in the middle; accents on every bar head
   const lengths = [8, 8, 8, 7, 7, 8, 8, 8];
