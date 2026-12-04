@@ -287,3 +287,26 @@ test('不正入力では例外を投げず空配列を返す', () => {
     });
   }
 });
+
+test('拍子行の開始が小数6桁に丸められて小節頭より1µs遅れても、余分な小節を作らない', () => {
+  const bpm = 162.010069;
+  const quarter = 60 / bpm;
+  const first = 10.123456789;
+  const trueBoundary = first + 7 * quarter; // 7/8 の2小節ぶん＝7拍
+  for (const rowStart of [Math.floor(trueBoundary * 1e6) / 1e6, Math.ceil(trueBoundary * 1e6) / 1e6]) {
+    const grid = buildTimelineGrid(
+      [
+        { startSec: 0, numerator: 7, denominator: 8 },
+        { startSec: rowStart, numerator: 4, denominator: 4 },
+      ],
+      [{ startSec: 0, bpm, bpmEnd: null }],
+      first,
+      first + 7 * quarter + 8 * quarter,
+    );
+    const heads = grid.filter((b) => b.beatInBar === 1);
+    // 7/8, 7/8, then 4/4 right at the boundary (not one more 7/8 first)
+    assert.deepEqual(heads.slice(0, 4).map((b) => b.unit), [8, 8, 4, 4]);
+    approx(heads[2].timeSec, trueBoundary, 1e-6);
+    approx(heads[3].timeSec - heads[2].timeSec, 4 * quarter, 1e-6);
+  }
+});

@@ -18,6 +18,8 @@ export interface GridBeat {
 }
 const TIME_EPSILON = 1e-10;
 const INTEGRAL_EPSILON = 1e-12;
+/** 行の開始時刻の丸め誤差（6桁＝最大0.5µs）と手入力の差を吸収する。拍の長さ（数十ms）よりずっと小さい。 */
+const ROW_START_TOLERANCE_SEC = 1e-5;
 function isFinitePositive(value: number): boolean {
   return Number.isFinite(value) && value > 0;
 }
@@ -273,9 +275,11 @@ export function buildTimelineGrid(
       // 拍子行は小節頭でのみ更新する。
       // 小節途中に拍子行が変わっても次の小節から反映する。
       if (beatInBar === 1) {
+        // サーバーの開始時刻は小数6桁に丸められるため、積分で求めた小節頭が行の開始より
+        // 1µs未満だけ手前になることがある。許容を入れないと前の拍子で余分な1小節を作り、以降の拍が全部ずれる。
         const nextMeterIndex = findActiveRowIndex(
           meterRows,
-          timeSec,
+          timeSec + ROW_START_TOLERANCE_SEC,
         );
         if (nextMeterIndex < 0) return [];
         activeMeter = meterRows[nextMeterIndex];
