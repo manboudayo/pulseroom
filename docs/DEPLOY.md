@@ -59,7 +59,8 @@
 
 既定ではオフです。オンにすると、解析のときに曲をドラム・ベース・ボーカル・その他へ自動で分けます。分けた音は、パートごとのノリの測定と拍の基準に使い、解析が終わったら消します（保存しません）。
 
-- 必要なもの：コンテナに Python 3 と `pip install demucs`（CPU版PyTorchを含めてイメージが約1〜2GB増えます）
+- 入れ方：ビルド時に `--build-arg STEM_SEPARATION=demucs` を付けるだけです。Python・CPU版PyTorch・Demucs・モデルの重みが入り、環境変数も自動で設定されます。イメージは約1.5GB増えます。ギター・ピアノも分けたいときは、さらに `--build-arg DEMUCS_MODEL=htdemucs_6s` を付けます
+- 手で入れる場合：コンテナに Python 3 と `pip install demucs`
 - 環境変数：
   - `PULSEROOM_STEM_SEPARATION=demucs`（これでオン）
   - `PULSEROOM_DEMUCS_PYTHON=python3`（demucs を入れた Python）
