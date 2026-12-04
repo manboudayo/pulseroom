@@ -1,3 +1,4 @@
+// [役割] 音からコードを推定する計算（クロマ → 24種のテンプレート → Viterbi で平滑化）
 // Chord candidates from audio: chroma (Hann + radix-2 FFT) → 24 major/minor templates + "N" → Viterbi smoothing.
 // Pure functions, Node.js standard library only. Output is a candidate list for user review, not a transcription.
 const PITCH_CLASSES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];

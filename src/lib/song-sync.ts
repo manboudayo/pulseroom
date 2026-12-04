@@ -1,3 +1,4 @@
+// [役割] サーバーから来た曲・ジョブの内容を、画面の曲データに反映する（純粋関数）
 // Pure helpers that fold server song / job payloads into the local SongProject.
 // Kept free of React so the merge rules can be read (and tested) in one place.
 import type { SongProject, StemAsset, TrackAsset } from "../domain/music";

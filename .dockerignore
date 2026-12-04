@@ -1,0 +1,10 @@
+# Keep the build context small and never ship local data or secrets into the image.
+node_modules
+dist
+server/data
+.env
+.env.*
+!.env.example
+.git
+docs/archive
+*.log

@@ -1,3 +1,4 @@
+// [役割] ログイン判定・セッショントークン・署名付きファイルURL・ログイン試行回数の制限
 // Session tokens, signed file-URL tokens, and login throttling.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { sendJson } from "./http.mjs";

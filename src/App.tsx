@@ -1,3 +1,4 @@
+// [役割] 画面全体の組み立て。曲データの状態を持ち、各フック（hooks/）と各画面（components/）をつなぐ
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnalysisView } from "./components/AnalysisView";
 import { AuthGate } from "./components/AuthGate";

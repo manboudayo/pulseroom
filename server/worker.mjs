@@ -1,3 +1,4 @@
+// [役割] 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない
 // Background job worker. Heavy audio work never runs inside an HTTP request:
 // the API only creates a job, and this single-slot loop processes it.
 // Current scope: ffprobe metadata and envelope-based provisional rhythm results for

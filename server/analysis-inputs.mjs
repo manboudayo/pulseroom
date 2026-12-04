@@ -1,3 +1,4 @@
+// [役割] 解析に使う音源（メイン＋確認済みステム）の選び方と、入力が変わったかの判定
 // Shared analysis input identity helpers. The worker and job snapshots must use
 // exactly the same target selection rule.
 export function selectAnalysisTargets(song) {

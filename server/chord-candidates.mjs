@@ -1,3 +1,4 @@
+// [役割] 解析ジョブ用：メイン音源をデコードしてコード候補（未確定）を作る
 // Chord candidates for the analysis job: decode the main mix to low-rate mono PCM
 // with ffmpeg, then run the chroma/Viterbi estimator in chord-estimation.mjs.
 // The result is stored as song.chordCandidates and shown as suggestions the user

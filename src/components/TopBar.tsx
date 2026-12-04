@@ -1,3 +1,4 @@
+// [役割] 画面: 上部バー（BPM・保存状態・ログアウト・タブ切り替え）
 import type { ApiStatus, AppView } from "../domain/app-state";
 import type { RhythmAnalysis } from "../domain/music";
 import { statusLabel } from "../lib/lyrics";

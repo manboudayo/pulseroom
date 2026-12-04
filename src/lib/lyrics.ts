@@ -1,3 +1,4 @@
+// [役割] 歌詞の取り込み・セクションの作成・各種ラベル（日本語表示名）
 import type { AssetKind, LyricLine, Section, SelectableStemPart, SongProject } from "../domain/music";
 import { createDemoAnalysis } from "./rhythm";
 

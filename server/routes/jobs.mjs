@@ -1,3 +1,4 @@
+// [役割] API: /api/jobs/<id>（解析ジョブの状態）と /api/jobs/<id>/retry（再試行）
 import { notFound, sendJson } from "../http.mjs";
 import { analysisInputAssetIds, analysisRevision } from "../analysis-inputs.mjs";
 

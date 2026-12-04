@@ -1,3 +1,4 @@
+// [役割] ログイン状態の管理と、ログイン期限の自動延長（/api/auth/refresh）
 import { useEffect, useRef, useState } from "react";
 import { loginOnServer, refreshSessionOnServer } from "../lib/api";
 

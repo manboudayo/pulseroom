@@ -1,3 +1,4 @@
+// [役割] API: /api/songs と /api/songs/<id>（曲の作成・取得・更新・削除、/youtube 取込、/analysis 開始、/lyrics/align）
 import { createReadStream } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";

@@ -1,3 +1,4 @@
+// [役割] 区間ごとのテンポから拍を並べる（beat-timing.mjs の当てはめが失敗したときの予備）
 /**
  * Build a beat grid from a piecewise-constant tempo map.
  *

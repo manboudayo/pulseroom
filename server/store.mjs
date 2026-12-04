@@ -1,3 +1,4 @@
+// [役割] 曲とジョブの保存先を選ぶ（DATABASE_URL あり → MySQL、なし → JSONファイル）
 // Persistence layer: Managed MySQL when DATABASE_URL is configured, JSON-file fallback for local/tests.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";

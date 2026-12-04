@@ -1,3 +1,4 @@
+// [役割] 画面: 練習プレイヤー（歌詞・コード表示、クリック、テンポ追従、ループ、ステム音量）
 import type { RefObject } from "react";
 import type { FutureCodeEvent, LyricLine, RhythmAnalysis, Section, SongProject, TrackAsset } from "../domain/music";
 import { sectionKindLabel, stemPartLabel } from "../lib/lyrics";

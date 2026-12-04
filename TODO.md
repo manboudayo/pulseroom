@@ -21,13 +21,17 @@
 - [x] 音源未保存時の解析開始を `409 no_audio_asset` で即座に案内する
 - [x] サーバー側の10ms高分解能オンセットフラックス抽出と複数ソース合意・放物線補間小数BPM推定・10秒窓実測を実装する（`server/rhythm-analysis.mjs`, `server/worker.mjs`）
 - [x] 手動補正値（`manualRhythmOverrides`: BPM・拍位相オフセットms・拍子）と解析原値を分離保存し、非破壊適用・原値リセットUIを実装する
-- [ ] 曲中の可変テンポ（テンポチェンジ）追従と確定リズム判定（現在、実音源解析は暫定候補として要確認ステータスで返す）
+- [x] 曲中のテンポチェンジ追従（区間ごとの当てはめ・変化位置の推定・練習プレイヤーの「テンポ追従」）
+- [x] サブms精度の拍合わせ・ノリ（前のり/後のり）の分離・10秒窓の厳格判定（95%≤2ms・最大≤5ms）
+- [x] コード候補の自動推定（解析ジョブ → 歌詞・セクションタブで採用）
+- [ ] 実曲での精度確認（公開後）。確定リズム判定は引き続き「要確認」で返す
+- [ ] 徐々にテンポが変わる曲（アッチェレランド等）・拍子の途中変更への対応
 
 ## Import / stem
 
 - [x] Frontendの音源・ステム選択をアップロードAPIへ自動接続し、再生は署名URLを使う
 - [x] ステムの再生・個別ミュート・音量・`playbackRate` 同期を実装する
-- [x] YouTube単一動画URL検証・yt-dlp音声取得・private storage保存・解析入力接続を実装する（`server/youtube.mjs`, `POST /api/songs/:id/import/youtube`）
+- [x] YouTube単一動画URL検証・yt-dlp音声取得・private storage保存・解析入力接続を実装する（`server/youtube.mjs`, `POST /api/songs/:id/youtube`）
 - [ ] 公開コンテナでのYouTube実取得スモークテスト・レート監視・永続ストレージ移行を完了する
 - [ ] 非同期ステム分離ワーカー（Demucs / Spleeter等のAI自動分離）を接続する
 

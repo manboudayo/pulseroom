@@ -1,3 +1,4 @@
+// [役割] 曲とジョブを MySQL に保存・読み込みする（store.mjs から使う）
 // Managed MySQL persistence for PulseRoom.
 // Implements connection pool idle eviction (<340s per platform policy) and one-shot reconnect retry.
 import mysql from "mysql2/promise";

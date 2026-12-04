@@ -1,3 +1,4 @@
+// [役割] YouTube の単一動画URLの検証と、yt-dlp による音声の取り込み
 import { execFile } from "node:child_process";
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";

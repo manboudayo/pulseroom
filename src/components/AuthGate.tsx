@@ -1,3 +1,4 @@
+// [役割] 画面: ログイン（メールアドレス＋ログインコード）
 interface AuthGateProps {
   email: string;
   code: string;

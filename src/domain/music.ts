@@ -1,3 +1,4 @@
+// [役割] 曲データの型（曲・音源・リズム・歌詞・コード）。サーバーとやり取りする形もここで決まる
 export type AssetKind = "audio" | "image" | "lyrics" | "analysis" | "other";
 export type AnalysisStatus = "idle" | "queued" | "analyzing" | "ready" | "needs_review" | "failed";
 export type StemPart = "mix" | "vocal" | "drums" | "bass" | "guitar" | "piano" | "synth" | "strings" | "other";

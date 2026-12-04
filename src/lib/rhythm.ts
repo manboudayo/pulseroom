@@ -1,3 +1,4 @@
+// [役割] リズム結果の変換（サーバー形式 → 画面形式）、手動補正の適用、拍グリッドの作成
 import type {
   AnalysisStatus,
   BeatMarker,

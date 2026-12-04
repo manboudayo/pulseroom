@@ -1,3 +1,4 @@
+// [役割] 10秒窓の厳格判定（server/beat-timing.mjs と同じ処理。一致はテストで保証）
 // Strict 10-second timing windows for the browser (used after manual BPM / offset edits).
 // Mirror of validateTimingWindows in server/beat-timing.mjs: the server image ships only
 // server/, so the two copies are kept identical by server/test/timing-parity.test.mjs.

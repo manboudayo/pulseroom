@@ -1,3 +1,4 @@
+// [役割] 練習プレイヤーのキーボードショートカット（Space・←→・L・C・S・Esc）
 import { useEffect, useRef } from "react";
 
 export interface PracticeShortcutHandlers {

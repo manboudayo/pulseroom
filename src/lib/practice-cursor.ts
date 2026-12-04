@@ -1,3 +1,4 @@
+// [役割] 今の時刻で鳴っている歌詞・コードと、次の歌詞・コードを求める
 // Which lyric line / chord is playing at a given time, and which one comes next.
 
 type Timed = { startSec: number | null; endSec: number | null };
