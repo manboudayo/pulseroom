@@ -85,6 +85,18 @@ export function applyAnalyzedSong(current: SongProject, song: ServerSongRecord):
  * Separated stems worth loading: made from the current main audio, for parts the user has not
  * uploaded themselves (an uploaded stem always wins).
  */
+/**
+ * Swap in a new set of separated-stem URLs. Parts that were separated before but are not any
+ * more (the main audio changed, or a stem was deleted) are dropped, except parts the user
+ * uploaded (`keep`), whose URL belongs to the upload.
+ */
+export function replaceAutoStemUrls(prev: Record<string, string>, nextAuto: Record<string, string>, oldAutoParts: Iterable<string>, keep: Iterable<string> = []): Record<string, string> {
+  const kept = new Set(keep);
+  const out = { ...prev };
+  for (const part of oldAutoParts) if (!(part in nextAuto) && !kept.has(part)) delete out[part];
+  return { ...out, ...nextAuto };
+}
+
 export function usableAutoStems(song: ServerSongRecord, mainAudioId: string | undefined): AutoStem[] {
   const uploaded = new Set<string>((Array.isArray(song.stems) ? song.stems : []).map((stem) => stem.part));
   return (Array.isArray(song.autoStems) ? song.autoStems : []).filter((stem) => stem.sourceAssetId === mainAudioId && !uploaded.has(stem.part));

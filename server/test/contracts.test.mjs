@@ -82,3 +82,14 @@ test("one meter list everywhere: server contract = editor options ⊇ every auto
     }
   }
 });
+
+test("separated-stem URLs: a new separation replaces the old one, uploads are kept", async () => {
+  const { replaceAutoStemUrls } = await loadClient("src/lib/song-sync.ts");
+  const prev = { drums: "old-drums", other: "old-other", bass: "upload-bass" };
+  // new main audio, separation gave drums only; "other" must not keep playing the old song
+  assert.deepEqual(replaceAutoStemUrls(prev, { drums: "new-drums" }, ["drums", "other"], ["bass"]), { drums: "new-drums", bass: "upload-bass" });
+  // separation failed this time: old separated parts go, the upload stays
+  assert.deepEqual(replaceAutoStemUrls(prev, {}, ["drums", "other"], ["bass"]), { bass: "upload-bass" });
+  // the user uploaded a part that used to be separated: the upload wins and is not dropped
+  assert.deepEqual(replaceAutoStemUrls({ drums: "upload-drums" }, {}, ["drums"], ["drums"]), { drums: "upload-drums" });
+});
