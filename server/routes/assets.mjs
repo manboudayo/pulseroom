@@ -82,13 +82,21 @@ export function createAssetRoutes({ config, store, storage, auth }) {
     }
     if (request.method === "DELETE" && parts.length === 5) {
       await withSongLock(song.id, async () => {
-        song.assets = (song.assets ?? []).filter((item) => item.id !== asset.id);
-        song.stems = (song.stems ?? []).filter((item) => item.id !== asset.id);
-        bumpAnalysisRevision(song);
-        supersedeAnalysisJobs(store, song);
+        // A separated stem is not an analysis input: deleting it does not restart analysis.
+        // Deleting the audio a separation came from also deletes that separation.
+        const isAutoStem = asset.kind === "auto_stem";
+        const orphans = isAutoStem ? [asset] : (song.autoStems ?? []).filter((item) => item.sourceAssetId === asset.id);
+        const gone = new Set([asset.id, ...orphans.map((item) => item.id)]);
+        song.assets = (song.assets ?? []).filter((item) => !gone.has(item.id));
+        song.stems = (song.stems ?? []).filter((item) => !gone.has(item.id));
+        song.autoStems = (song.autoStems ?? []).filter((item) => !gone.has(item.id));
+        if (!isAutoStem) {
+          bumpAnalysisRevision(song);
+          supersedeAnalysisJobs(store, song);
+        }
         song.updatedAt = new Date().toISOString();
         await store.persist();
-        if (asset.storageKey) await storage.remove(asset.storageKey).catch(() => undefined);
+        for (const item of [asset, ...orphans]) if (item.storageKey) await storage.remove(item.storageKey).catch(() => undefined);
         sendJson(response, 200, { deleted: true });
       });
       return true;

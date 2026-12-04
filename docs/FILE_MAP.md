@@ -34,7 +34,7 @@
 | `mysql-store.mjs` | 曲とジョブを MySQL に保存・読み込みする（store.mjs から使う） | — | `store.mjs` | `mysql2/promise` |
 | `song-lock.mjs` | 1曲ごとの排他ロック（同時アップロード・YouTube取込・削除の衝突を防ぐ） | — | `routes/assets.mjs` `routes/songs.mjs` | — |
 | `storage.mjs` | 音源ファイルの保存先を選ぶ（MANUS_API_URL/KEY あり → Manus Private Storage、なし → ローカルディスク） | — | `index.mjs` | `node:crypto` `node:fs` `node:fs/promises` `node:path` `node:stream` `node:stream/promises` |
-| `store.mjs` | 曲とジョブの保存先を選ぶ（DATABASE_URL あり → MySQL、なし → JSONファイル） | `mysql-store.mjs` | `index.mjs` `routes/assets.mjs` `routes/files.mjs` `routes/songs.mjs` | `node:fs/promises` `node:path` |
+| `store.mjs` | 曲とジョブの保存先を選ぶ（DATABASE_URL あり → MySQL、なし → JSONファイル） | `mysql-store.mjs` | `index.mjs` `routes/assets.mjs` `routes/files.mjs` `routes/songs.mjs` `worker.mjs` | `node:fs/promises` `node:path` |
 
 ## サーバー：解析ジョブ
 
@@ -42,6 +42,7 @@
 |---|---|---|---|---|
 | `analysis-inputs.mjs` | 解析に使う音源（メイン＋確認済みステム）の選び方と、入力が変わったかの判定 | — | `routes/assets.mjs` `routes/jobs.mjs` `routes/songs.mjs` `worker.mjs` | — |
 | `audio-envelope.mjs` | ffmpeg で音源をデコードし、10msごとのエネルギー列と0.5msごとの細かいエネルギー列を作る | — | `worker.mjs` | `node:child_process` |
+| `auto-stems.mjs` | 自動ステム分離のつなぎ役：分離 → 解析用の音源に変える → 練習用にAACで保存。worker.mjs から runAutoStems を1回呼ぶだけ | `stem-separation.mjs` | `worker.mjs` | `node:child_process` `node:crypto` `node:fs` `node:path` |
 | `beat-features.mjs` | 各パルス（8分音符など）が「小節の頭らしいか」を音から数値にする（低音の立ち上がり・和音の変化・全体の立ち上がり） | `chord-estimation.mjs` `stats.mjs` | `meter-analysis.mjs` | — |
 | `beat-timing.mjs` | サブms精度の拍合わせ（オンセット補正・ロバスト回帰・ノリの分離・厳格判定・テンポ変化の当てはめ） | `stats.mjs` | `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
 | `chord-candidates.mjs` | 解析ジョブ用：メイン音源をデコードしてコード候補（未確定）を作る | `chord-estimation.mjs` | `worker.mjs` | `node:child_process` |
@@ -51,11 +52,11 @@
 | `pulse-tracker.mjs` | テンポが徐々に変わっても拍（パルス）を追いかけて、1つずつの時刻とBPMを出す | — | `meter-analysis.mjs` | — |
 | `rhythm-analysis.mjs` | リズム解析の本体（オンセット検出 → テンポ候補 → 拍グリッド → 10秒検証 → テンポ追従の拍） | `beat-timing.mjs` `stats.mjs` `tempo-map.mjs` `tempo-octave.mjs` `variable-beat-grid.mjs` | `worker.mjs` | — |
 | `stats.mjs` | 中央値・パーセンタイルなど、解析で共通に使う統計の小道具 | — | `beat-features.mjs` `beat-timing.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
-| `stem-separation.mjs` | 自動ステム分離（Demucs）を子プロセスで実行し、パートごとのWAVの場所を返す。PULSEROOM_STEM_SEPARATION=demucs のときだけ使う | — | `worker.mjs` | `node:child_process` `node:fs/promises` `node:os` `node:path` |
+| `stem-separation.mjs` | 自動ステム分離（Demucs）を子プロセスで実行し、パートごとのWAVの場所を返す。PULSEROOM_STEM_SEPARATION=demucs のときだけ使う | — | `auto-stems.mjs` `worker.mjs` | `node:child_process` `node:fs/promises` `node:os` `node:path` |
 | `tempo-map.mjs` | テンポが変わる大まかな区間を見つける（細かい位置は beat-timing.mjs が決め直す） | — | `rhythm-analysis.mjs` | — |
 | `tempo-octave.mjs` | 局所テンポの倍・半分の取り違えを直し、本当のテンポ変化だけを区間として残す | — | `rhythm-analysis.mjs` | — |
 | `variable-beat-grid.mjs` | 区間ごとのテンポから拍を並べる（beat-timing.mjs の当てはめが失敗したときの予備） | — | `rhythm-analysis.mjs` | — |
-| `worker.mjs` | 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない | `analysis-inputs.mjs` `audio-envelope.mjs` `chord-candidates.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` `stem-separation.mjs` | `index.mjs` | `node:child_process` `node:crypto` `node:fs` `node:path` |
+| `worker.mjs` | 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない | `analysis-inputs.mjs` `audio-envelope.mjs` `auto-stems.mjs` `chord-candidates.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` `stem-separation.mjs` `store.mjs` | `index.mjs` | `node:child_process` |
 
 ## サーバー：取り込み
 

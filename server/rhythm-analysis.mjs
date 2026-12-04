@@ -5,8 +5,8 @@
 // 10-second verification windows without falsely claiming final certainty when
 // frame resolution or evidence is insufficient.
 import { buildVariableBeatGrid } from "./variable-beat-grid.mjs";
-import { fitGridWithAnchor, fitVariableGrid, MATCH_FRACTION, refineOnsetTime, TIMING_PASS_MAX_MS, TIMING_PASS_P95_MS, validateTimingWindows } from "./beat-timing.mjs";
-import { median, percentile } from "./stats.mjs";
+import { fitGridWithAnchor, fitVariableGrid, refineOnsetTime, TIMING_PASS_MAX_MS, TIMING_PASS_P95_MS, validateTimingWindows } from "./beat-timing.mjs";
+import { median } from "./stats.mjs";
 import { stabilizeTempoSegments } from "./tempo-octave.mjs";
 import { buildTempoMap } from "./tempo-map.mjs";
 
@@ -291,35 +291,6 @@ export function estimateTempoCandidates(envelope, frameSec, options = {}) {
     }
     return { ...rest, relation };
   });
-}
-
-/** Share of beats on a grid at `bpm` that have an onset within MATCH_FRACTION of the period. */
-function beatCoverage(bpm, consensusOnsets) {
-  const period = 60 / bpm;
-  const offset = estimateBeatOffsetSec(bpm, consensusOnsets);
-  const times = consensusOnsets.map((o) => o.timeSec);
-  if (times.length < 4) return 0;
-  const first = Math.min(...times);
-  const last = Math.max(...times);
-  const hit = new Set();
-  for (const t of times) {
-    const k = Math.round((t - offset) / period);
-    if (Math.abs(t - (offset + k * period)) <= MATCH_FRACTION * period) hit.add(k);
-  }
-  return hit.size / Math.max(1, Math.floor((last - first) / period) + 1);
-}
-
-/**
- * Autocorrelation of a strictly periodic signal is as high at two beats as at one, so a
- * half-tempo primary is replaced by its double when the double scores almost as well and
- * nearly every one of its beats has an onset.
- */
-function preferDoubleTempo(candidates, consensusOnsets, maxBpm) {
-  const primary = candidates[0];
-  if (!primary || primary.bpm * 2 > maxBpm) return null;
-  const double = candidates.find((c) => c.relation === "double");
-  if (!double || double.score < primary.score * 0.85) return null;
-  return beatCoverage(double.bpm, consensusOnsets) >= 0.8 ? double : null;
 }
 
 /**

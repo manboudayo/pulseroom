@@ -23,7 +23,7 @@ const baseHeaders = createHeaders(config);
 const auth = createAuth(config);
 const store = createConfiguredStore({ dataFile: config.dataFile, databaseUrl: config.databaseUrl });
 const storage = createConfiguredStorage({ rootDir: dirname(config.dataFile), manusApiUrl: config.manusApiUrl, manusApiKey: config.manusApiKey });
-const worker = createWorker({ getStore: () => store.data, persistStore: () => store.persist(), storage, ffprobePath: config.ffprobePath, ffmpegPath: config.ffmpegPath, maxAttempts: config.jobMaxAttempts });
+const worker = createWorker({ getStore: () => store.data, persistStore: () => store.persist(), storage, ffprobePath: config.ffprobePath, ffmpegPath: config.ffmpegPath, maxAttempts: config.jobMaxAttempts, maxSongBytes: config.maxSongBytes, maxTotalBytes: config.maxTotalBytes });
 
 const ctx = { config, store, storage, auth, worker };
 const handleAuthRoutes = createAuthRoutes(ctx);
