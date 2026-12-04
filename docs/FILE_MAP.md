@@ -24,7 +24,7 @@
 | `routes/auth.mjs` | API: /api/health ・ /api/auth/status ・ /api/auth/login ・ /api/auth/refresh | `http.mjs` | `index.mjs` | — |
 | `routes/files.mjs` | API: /api/files/<署名トークン>（署名付きURLでの音源・画像の配信。ログイン不要、トークンが鍵） | `config.mjs` `http.mjs` `store.mjs` | `index.mjs` | — |
 | `routes/jobs.mjs` | API: /api/jobs/<id>（解析ジョブの状態）と /api/jobs/<id>/retry（再試行） | `analysis-inputs.mjs` `http.mjs` | `index.mjs` | — |
-| `routes/songs.mjs` | API: /api/songs と /api/songs/<id>（曲の作成・取得・更新・削除、/youtube 取込、/analysis 開始、/lyrics/align） | `analysis-inputs.mjs` `config.mjs` `http.mjs` `lyrics-align.mjs` `song-lock.mjs` `store.mjs` `youtube.mjs` | `index.mjs` | `node:crypto` `node:fs` `node:os` |
+| `routes/songs.mjs` | API: /api/songs と /api/songs/<id>（曲の作成・取得・更新・削除、/youtube 取込、/analysis 開始、/lyrics/align） | `analysis-inputs.mjs` `config.mjs` `contracts.mjs` `http.mjs` `lyrics-align.mjs` `song-lock.mjs` `store.mjs` `youtube.mjs` | `index.mjs` | `node:crypto` `node:fs` `node:os` |
 | `routes/static.mjs` | 画面（vite build の dist/）の配信。/api 以外のパスはすべてここ（ページのパスは index.html） | — | `index.mjs` | `node:fs` `node:fs/promises` `node:path` |
 
 ## サーバー：保存（曲・ジョブ・音源ファイル）
@@ -47,6 +47,7 @@
 | `beat-timing.mjs` | サブms精度の拍合わせ（オンセット補正・ロバスト回帰・ノリの分離・厳格判定・テンポ変化の当てはめ） | `stats.mjs` | `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
 | `chord-candidates.mjs` | 解析ジョブ用：メイン音源をデコードしてコード候補（未確定）を作る | `chord-estimation.mjs` | `worker.mjs` | `node:child_process` |
 | `chord-estimation.mjs` | 音からコードを推定する計算（クロマ → 24種のテンプレート → Viterbi で平滑化） | — | `beat-features.mjs` `chord-candidates.mjs` `tools/chord-eval.mjs` | — |
+| `contracts.mjs` | つなぎ目の約束（データの形）を確かめる関数。サーバーが保存する song.rhythm・拍子表・テンポ表・自動ステムの形をここで1か所に決める | — | `routes/songs.mjs` `worker.mjs` | — |
 | `meter-analysis.mjs` | 拍子タイムテーブルとテンポタイムテーブルを作る（8分音符の拍の列 → 小節の頭らしさ → 拍子の推定） | `beat-features.mjs` `beat-timing.mjs` `meter-map.mjs` `pulse-tracker.mjs` `stats.mjs` | `worker.mjs` | — |
 | `meter-map.mjs` | パルス列とアクセントから小節の区切りと拍子の時間表を推定する | — | `meter-analysis.mjs` | — |
 | `pulse-tracker.mjs` | テンポが徐々に変わっても拍（パルス）を追いかけて、1つずつの時刻とBPMを出す | — | `meter-analysis.mjs` | — |
@@ -56,7 +57,7 @@
 | `tempo-map.mjs` | テンポが変わる大まかな区間を見つける（細かい位置は beat-timing.mjs が決め直す） | — | `rhythm-analysis.mjs` | — |
 | `tempo-octave.mjs` | 局所テンポの倍・半分の取り違えを直し、本当のテンポ変化だけを区間として残す | — | `rhythm-analysis.mjs` | — |
 | `variable-beat-grid.mjs` | 区間ごとのテンポから拍を並べる（beat-timing.mjs の当てはめが失敗したときの予備） | — | `rhythm-analysis.mjs` | — |
-| `worker.mjs` | 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない | `analysis-inputs.mjs` `audio-envelope.mjs` `auto-stems.mjs` `chord-candidates.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` `stem-separation.mjs` `store.mjs` | `index.mjs` | `node:child_process` |
+| `worker.mjs` | 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない | `analysis-inputs.mjs` `audio-envelope.mjs` `auto-stems.mjs` `chord-candidates.mjs` `contracts.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` `stem-separation.mjs` `store.mjs` | `index.mjs` | `node:child_process` |
 
 ## サーバー：取り込み
 
@@ -93,7 +94,7 @@
 | `components/DashboardView.tsx` | 画面: 曲ワークスペース（音源・資料のアップロード、YouTube取込、プレビュー） | `domain/app-state.ts` `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | `react` |
 | `components/LyricsView.tsx` | 画面: 歌詞・セクション・コード（タイミング編集、自動推定、コード候補の採用） | `domain/music.ts` `lib/chord-candidates.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | `react` |
 | `components/PracticeView.tsx` | 画面: 練習プレイヤー（歌詞・コード表示、クリック、テンポ追従、ループ、ステム音量） | `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` `lib/viewport.ts` | `App.tsx` | `react` |
-| `components/TimelineEditor.tsx` | 画面: 拍子・テンポのタイムテーブルを手で直す（区切りの追加・削除、拍子とBPMの変更） | `components/TimelineTables.tsx` | `components/AnalysisView.tsx` | `react` |
+| `components/TimelineEditor.tsx` | 画面: 拍子・テンポのタイムテーブルを手で直す（区切りの追加・削除、拍子とBPMの変更） | `components/TimelineTables.tsx` `lib/meters.ts` | `components/AnalysisView.tsx` | `react` |
 | `components/TimelineTables.tsx` | 画面: 拍子タイムテーブルとテンポタイムテーブル（ms の小数点以下まで） | — | `components/TimelineEditor.tsx` | — |
 | `components/TopBar.tsx` | 画面: 上部バー（BPM・保存状態・ログアウト・タブ切り替え） | `domain/app-state.ts` `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | — |
 
@@ -117,6 +118,7 @@
 | `lib/chord-candidates.ts` | 推定されたコード候補を、自分のコード一覧に採用する | `domain/music.ts` | `App.tsx` `components/LyricsView.tsx` | — |
 | `lib/click-scheduler.ts` | クリック予約の計算（先読み範囲・時計の補間・再生位置の平滑化・カウントインの計画） | — | `hooks/usePlayback.ts` | — |
 | `lib/lyrics.ts` | 歌詞の取り込み・セクションの作成・各種ラベル（日本語表示名） | `domain/music.ts` `lib/rhythm.ts` | `App.tsx` `components/AnalysisView.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` | — |
+| `lib/meters.ts` | 選べる拍子の一覧（画面側）。サーバーの server/contracts.mjs の ALLOWED_METERS と同じ内容（一致はテストで保証） | — | `components/TimelineEditor.tsx` | — |
 | `lib/practice-cursor.ts` | 今の時刻で鳴っている歌詞・コードと、次の歌詞・コードを求める | — | `App.tsx` | — |
 | `lib/rhythm.ts` | リズム結果の変換（サーバー形式 → 画面形式）、手動補正の適用、拍グリッドの作成 | `domain/music.ts` `lib/timing-windows.ts` | `App.tsx` `components/AnalysisView.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` `lib/lyrics.ts` `lib/song-sync.ts` | — |
 | `lib/song-sync.ts` | サーバーから来た曲・ジョブの内容を、画面の曲データに反映する（純粋関数） | `domain/music.ts` `lib/api.ts` `lib/rhythm.ts` | `hooks/useApiSync.ts` | — |

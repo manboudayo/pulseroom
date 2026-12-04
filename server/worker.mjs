@@ -12,6 +12,7 @@ import { buildChordCandidates, CHORD_SAMPLE_RATE, decodeAudioPcm } from "./chord
 import { analyzeMeterAndTempo } from "./meter-analysis.mjs";
 import { separateStems, stemSeparationConfig } from "./stem-separation.mjs";
 import { createAutoStemSaver, removeAutoStems, runAutoStems } from "./auto-stems.mjs";
+import { checkRhythm } from "./contracts.mjs";
 import { songBytes, totalBytes } from "./store.mjs";
 
 const BAND_SOURCES = [["band_high", "highpass=f=5000,highpass=f=5000"], ["band_low", "lowpass=f=120,lowpass=f=120"]];
@@ -193,6 +194,8 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         await persistStore();
         await removeStored(previous);
       }
+      // Contract guard: a joint that breaks shows up as a warning in the app (see contracts.mjs).
+      for (const problem of checkRhythm(rhythm, results.main.durationSec)) warnings.push(`内部チェック：${problem}`);
       song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, autoStems, warnings };
       song.audioFeatures = { version: 1, method: "ffmpeg-f32le-rms-peak", generatedAt: now(), sources: featureSources };
       song.rhythm = rhythm;
