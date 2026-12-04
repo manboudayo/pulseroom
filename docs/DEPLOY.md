@@ -18,13 +18,14 @@
 
 | 項目 | 値 |
 |---|---|
-| ビルド | リポジトリ直下の `Dockerfile` |
+| ビルド | リポジトリ直下の `Dockerfile`。ビルド引数 `STEM_SEPARATION=demucs`（自動ステム分離を入れる。不要なら付けない） |
 | ポート | `3000`（`PORT` が渡されればそちらを使う） |
 | ヘルスチェック | `GET /api/health` |
 | ルーティング | すべてのパスをこのコンテナへ（`/api/*` も画面も同じコンテナが返す） |
 | データベース | Managed MySQL を有効にして `DATABASE_URL` を渡す |
 | ファイル保存 | Manus Private Object Storage を有効にして `MANUS_API_URL` ・ `MANUS_API_KEY` を渡す |
 | 公開範囲 | owner または team_only のまま |
+| マシン | 自動ステム分離を入れる場合、メモリ4GB以上（分離中に2〜3GB使う） |
 
 渡す環境変数（secret として登録）：
 
