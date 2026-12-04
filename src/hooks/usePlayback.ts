@@ -1,4 +1,5 @@
 // [役割] 再生・カウントイン（プリロール）・クリック。クリックは AudioContext の時計で先読み予約する
+import { stemCorrection } from "../lib/stem-sync";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { RhythmAnalysis, Section } from "../domain/music";
 import { getSharedAudioContext } from "../lib/audio-context";
@@ -22,6 +23,8 @@ const DEMO_TOLERANCE_SEC = 0.05;
  * from a settled position.
  */
 const PREROLL_MARGIN_SEC = 0.4;
+const STEM_SYNC_INTERVAL_MS = 250;
+
 /** About -66 dB: inaudible, but not the "silent" volume that Chrome handles differently. */
 const PREROLL_VOLUME = 0.0005;
 
@@ -60,6 +63,8 @@ type Options = {
   stemUrls: Record<string, string>;
   stemVolumes: Record<string, number>;
   stemMuted: Record<string, boolean>;
+  /** Hear the stems instead of the main audio (the main keeps the clock). */
+  stemPlayback?: boolean;
   audioContextRef: MutableRefObject<AudioContext | null>;
 };
 
@@ -80,6 +85,7 @@ export function usePlayback(options: Options) {
     stemUrls,
     stemVolumes,
     stemMuted,
+    stemPlayback = false,
     audioContextRef,
   } = options;
 
@@ -93,6 +99,17 @@ export function usePlayback(options: Options) {
   currentTimeRef.current = currentTime;
 
   const allStems = () => Object.values(stemAudioRef.current);
+  // Stem playback: the stems carry the sound and the main element only keeps the clock (at an
+  // inaudible volume, never 0 — see PREROLL_VOLUME). Otherwise the main is heard and stems are not.
+  // Read through a ref: timers set up earlier (pre-roll end) must see the current mix, not a stale one.
+  const stemsAudible = stemPlayback && Object.keys(stemUrls).length > 0;
+  const mixRef = useRef({ stemsAudible, stemMuted, stemVolumes });
+  mixRef.current = { stemsAudible, stemMuted, stemVolumes };
+  const mainVolume = () => (mixRef.current.stemsAudible ? PREROLL_VOLUME : 1);
+  const stemVolume = (part: string) => {
+    const mix = mixRef.current;
+    return mix.stemsAudible ? (mix.stemMuted[part] ? 0 : (mix.stemVolumes[part] ?? 1)) : PREROLL_VOLUME;
+  };
 
   // Stem audio elements sync (URL, volume, mute, playbackRate)
   useEffect(() => {
@@ -102,7 +119,7 @@ export function usePlayback(options: Options) {
         existing?.pause();
         const element = new Audio(url);
         element.preload = "auto";
-        element.volume = stemMuted[part] ? 0 : (stemVolumes[part] ?? 1);
+        element.volume = stemVolume(part);
         element.playbackRate = tempoMultiplier;
         stemAudioRef.current[part] = element;
       }
@@ -116,11 +133,30 @@ export function usePlayback(options: Options) {
   }, [stemUrls]);
 
   useEffect(() => {
+    if (audioRef.current) audioRef.current.volume = prerollSilentRef.current ? PREROLL_VOLUME : mainVolume();
     Object.entries(stemAudioRef.current).forEach(([part, element]) => {
-      const normal = stemMuted[part] ? 0 : (stemVolumes[part] ?? 1);
+      const normal = stemVolume(part);
       element.volume = prerollSilentRef.current ? Math.min(normal, PREROLL_VOLUME) : normal;
     });
-  }, [stemVolumes, stemMuted]);
+  }, [stemVolumes, stemMuted, stemsAudible, audioUrl]);
+
+  // Keep stems on the main clock while playing: nudge the rate for small drift, jump for large.
+  useEffect(() => {
+    if (!isPlayingDemo || !audioUrl) return;
+    const timer = window.setInterval(() => {
+      const main = audioRef.current;
+      if (!main || main.paused) return;
+      // The practice view can mount a fresh <audio> (volume 1): keep its volume on the current mix.
+      if (!prerollSilentRef.current) main.volume = mainVolume();
+      allStems().forEach((element) => {
+        if (element.paused || element.readyState < 2) return;
+        const { seekToMain, playbackRate } = stemCorrection(element.currentTime - main.currentTime, tempoMultiplier);
+        if (seekToMain) element.currentTime = main.currentTime;
+        element.playbackRate = playbackRate;
+      });
+    }, STEM_SYNC_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [isPlayingDemo, audioUrl, tempoMultiplier]);
 
   // Sync playbackRate to real main audio & all stem audio elements
   useEffect(() => {
@@ -172,9 +208,9 @@ export function usePlayback(options: Options) {
   const prerollSilentRef = useRef(false);
   const setAllMuted = (silent: boolean) => {
     prerollSilentRef.current = silent;
-    if (audioRef.current) audioRef.current.volume = silent ? PREROLL_VOLUME : 1;
+    if (audioRef.current) audioRef.current.volume = silent ? PREROLL_VOLUME : mainVolume();
     Object.entries(stemAudioRef.current).forEach(([part, element]) => {
-      const normal = stemMuted[part] ? 0 : (stemVolumes[part] ?? 1);
+      const normal = stemVolume(part);
       element.volume = silent ? Math.min(normal, PREROLL_VOLUME) : normal;
     });
   };
@@ -312,6 +348,7 @@ export function usePlayback(options: Options) {
   const startPlaybackNow = () => {
     if (audioUrl && audioRef.current) {
       audioRef.current.playbackRate = tempoMultiplier;
+      if (!prerollSilentRef.current) audioRef.current.volume = mainVolume();
       void audioRef.current.play();
       allStems().forEach((element) => {
         element.currentTime = audioRef.current?.currentTime ?? currentTime;

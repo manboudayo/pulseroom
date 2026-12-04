@@ -125,6 +125,8 @@ export interface MeterMapSummary {
   segments: { startSec: number; endSec: number; numerator: number; denominator: number; bars: number; startBar: number }[];
 }
 
+export interface AutoStem { id: string; part: string; model?: string; sourceAssetId?: string }
+
 /** The user's corrected meter / tempo timetable; the click follows it when present. */
 export interface ManualTimeline {
   meterRows: TimelineMeterRow[];
@@ -218,6 +220,8 @@ export interface SongProject {
   sourceAssetId: string | null;
   assets: TrackAsset[];
   stems: StemAsset[];
+  /** Stems split automatically on the server (Demucs). Used when no uploaded stem has that part. */
+  autoStems?: AutoStem[];
   lyricsText: string;
   lyricLines: LyricLine[];
   sections: Section[];

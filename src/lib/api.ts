@@ -1,5 +1,5 @@
 // [役割] サーバーAPIの呼び出し。画面からサーバーへの窓口はこのファイルだけ（署名付きファイルURLの取得を除く）
-import type { AudioMetaSummary, ChordCandidates, LyricLine, ManualTimeline, ManualRhythmOverrides, SelectableStemPart, StemAsset, TrackAsset } from "../domain/music";
+import type { AudioMetaSummary, AutoStem, ChordCandidates, LyricLine, ManualTimeline, ManualRhythmOverrides, SelectableStemPart, StemAsset, TrackAsset } from "../domain/music";
 
 // Production uses same-origin /api; Vite proxies that route to the local API in development.
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -36,6 +36,7 @@ export interface ServerSongRecord {
   durationSec?: number;
   assets?: TrackAsset[];
   stems?: StemAsset[];
+  autoStems?: AutoStem[];
   rhythm?: unknown;
   manualRhythmOverrides?: ManualRhythmOverrides | null;
   manualTimeline?: ManualTimeline | null;

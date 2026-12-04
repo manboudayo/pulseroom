@@ -80,6 +80,11 @@ export default function App() {
   });
   const [stemMuted, setStemMuted] = useState<Record<string, boolean>>({});
   const [stemUrls, setStemUrls] = useState<Record<string, string>>({});
+  // null = automatic: play the stems when they make up the whole song (drums, bass, vocal, other).
+  const [stemPlaybackChoice, setStemPlaybackChoice] = useState<boolean | null>(null);
+  const stemPartsAvailable = useMemo(() => Object.keys(stemUrls).filter((part) => stemUrls[part]), [stemUrls]);
+  const fullStemSet = ["drums", "bass", "vocal", "other"].every((part) => stemPartsAvailable.includes(part));
+  const stemPlaybackOn = stemPartsAvailable.length > 0 && (stemPlaybackChoice ?? fullStemSet);
   const [assetPreviewUrls, setAssetPreviewUrls] = useState<Record<string, string>>({});
   const [selectedStemParts, setSelectedStemParts] = useState<SelectableStemPart[]>(
     () => (project.confirmedStemParts?.filter((part) => part !== "mix") as SelectableStemPart[] | undefined) ?? DEFAULT_STEM_PARTS,
@@ -158,6 +163,7 @@ export default function App() {
     stemUrls,
     stemVolumes,
     stemMuted,
+    stemPlayback: stemPlaybackOn,
     audioContextRef,
   });
   const { audioRef, currentTime, isPlaying, togglePlayback, seekTo } = playback;
@@ -618,6 +624,10 @@ export default function App() {
               setStemVolumes((prev) => ({ ...prev, [part]: v }));
             }}
             onToggleStemMute={(part) => setStemMuted((prev) => ({ ...prev, [part]: !prev[part] }))}
+            stemPartsAvailable={stemPartsAvailable}
+            autoStemParts={(project.autoStems ?? []).map((stem) => stem.part).filter((part) => !project.stems.some((s) => s.part === part) && stemPartsAvailable.includes(part))}
+            stemPlayback={stemPlaybackOn}
+            onToggleStemPlayback={() => setStemPlaybackChoice(!stemPlaybackOn)}
             onToggleMic={() => {
               if (micStatus === "ready") stopMicrophone();
               else void startMicrophone();

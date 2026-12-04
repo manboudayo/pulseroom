@@ -103,7 +103,7 @@
 | `hooks/useApiSync.ts` | サーバーとの同期（曲の作成・更新の送信、再読み込み時の復元） | `domain/app-state.ts` `domain/music.ts` `lib/api.ts` `lib/song-sync.ts` | `App.tsx` | `react` |
 | `hooks/useAuth.ts` | ログイン状態の管理と、ログイン期限の自動延長（/api/auth/refresh） | `lib/api.ts` | `App.tsx` | `react` |
 | `hooks/useMicrophoneMonitor.ts` | マイクの入力レベル表示 | `lib/audio-context.ts` | `App.tsx` | `react` |
-| `hooks/usePlayback.ts` | 再生・カウントイン（プリロール）・クリック。クリックは AudioContext の時計で先読み予約する | `domain/music.ts` `lib/audio-context.ts` `lib/click-scheduler.ts` | `App.tsx` | `react` |
+| `hooks/usePlayback.ts` | 再生・カウントイン（プリロール）・クリック。クリックは AudioContext の時計で先読み予約する | `domain/music.ts` `lib/audio-context.ts` `lib/click-scheduler.ts` `lib/stem-sync.ts` | `App.tsx` | `react` |
 | `hooks/usePracticeShortcuts.ts` | 練習プレイヤーのキーボードショートカット（Space・←→・L・C・S・Esc） | — | `App.tsx` | `react` |
 | `hooks/useUploadQueue.ts` | アップロードの順番待ち（曲がサーバーにできてから送る） | `domain/app-state.ts` `domain/music.ts` `lib/api.ts` | `App.tsx` | `react` |
 
@@ -119,6 +119,7 @@
 | `lib/practice-cursor.ts` | 今の時刻で鳴っている歌詞・コードと、次の歌詞・コードを求める | — | `App.tsx` | — |
 | `lib/rhythm.ts` | リズム結果の変換（サーバー形式 → 画面形式）、手動補正の適用、拍グリッドの作成 | `domain/music.ts` `lib/timing-windows.ts` | `App.tsx` `components/AnalysisView.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` `lib/lyrics.ts` `lib/song-sync.ts` | — |
 | `lib/song-sync.ts` | サーバーから来た曲・ジョブの内容を、画面の曲データに反映する（純粋関数） | `domain/music.ts` `lib/api.ts` `lib/rhythm.ts` | `hooks/useApiSync.ts` | — |
+| `lib/stem-sync.ts` | ステム音源を本体の再生位置に合わせ続けるための補正量を決める（純粋関数） | — | `hooks/usePlayback.ts` | — |
 | `lib/timeline-grid.ts` | 拍子・テンポのタイムテーブルから、クリックを鳴らす拍の列を作る | — | `lib/timeline.ts` | — |
 | `lib/timeline.ts` | 自動推定の拍子・テンポ表と、手で直した表のどちらを使うかを決め、クリック用の拍（BeatMarker）に変える | `domain/music.ts` `lib/timeline-grid.ts` | `App.tsx` `components/AnalysisView.tsx` | — |
 | `lib/timing-windows.ts` | 10秒窓の厳格判定（server/beat-timing.mjs と同じ処理。一致はテストで保証） | — | `lib/rhythm.ts` | — |

@@ -1,7 +1,7 @@
 // [役割] サーバーから来た曲・ジョブの内容を、画面の曲データに反映する（純粋関数）
 // Pure helpers that fold server song / job payloads into the local SongProject.
 // Kept free of React so the merge rules can be read (and tested) in one place.
-import type { SongProject, StemAsset, TrackAsset } from "../domain/music";
+import type { AutoStem, SongProject, StemAsset, TrackAsset } from "../domain/music";
 import type { ServerJob, ServerSongRecord } from "./api";
 import { jobStatusToRhythmStatus, normalizeServerRhythm } from "./rhythm";
 
@@ -39,6 +39,7 @@ export function mergeRestoredSong(current: SongProject, serverSong: ServerSongRe
     chordCandidates: serverSong.chordCandidates ?? current.chordCandidates ?? null,
     manualRhythmOverrides: serverSong.manualRhythmOverrides ?? current.manualRhythmOverrides ?? null,
     manualTimeline: serverSong.manualTimeline ?? current.manualTimeline ?? null,
+    autoStems: Array.isArray(serverSong.autoStems) ? serverSong.autoStems : current.autoStems,
     analysisJobId: serverSong.analysisJobId ?? current.analysisJobId,
     updatedAt: new Date().toISOString(),
   };
@@ -75,6 +76,16 @@ export function applyAnalyzedSong(current: SongProject, song: ServerSongRecord):
     audioMeta: song.audioMeta ?? current.audioMeta ?? null,
     chordCandidates: song.chordCandidates ?? current.chordCandidates ?? null,
     rhythm: song.rhythm ? normalizeServerRhythm(song.rhythm, current.rhythm, durationSec) : current.rhythm,
+    autoStems: Array.isArray(song.autoStems) ? song.autoStems : current.autoStems,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Separated stems worth loading: made from the current main audio, for parts the user has not
+ * uploaded themselves (an uploaded stem always wins).
+ */
+export function usableAutoStems(song: ServerSongRecord, mainAudioId: string | undefined): AutoStem[] {
+  const uploaded = new Set<string>((Array.isArray(song.stems) ? song.stems : []).map((stem) => stem.part));
+  return (Array.isArray(song.autoStems) ? song.autoStems : []).filter((stem) => stem.sourceAssetId === mainAudioId && !uploaded.has(stem.part));
 }
