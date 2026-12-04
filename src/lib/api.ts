@@ -1,4 +1,4 @@
-import type { AudioMetaSummary, LyricLine, ManualRhythmOverrides, SelectableStemPart, StemAsset, TrackAsset } from "../domain/music";
+import type { AudioMetaSummary, ChordCandidates, LyricLine, ManualRhythmOverrides, SelectableStemPart, StemAsset, TrackAsset } from "../domain/music";
 
 // Production uses same-origin /api; Vite proxies that route to the local API in development.
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -38,6 +38,7 @@ export interface ServerSongRecord {
   rhythm?: unknown;
   manualRhythmOverrides?: ManualRhythmOverrides | null;
   audioMeta?: AudioMetaSummary | null;
+  chordCandidates?: ChordCandidates | null;
   analysisJobId?: string | null;
   confirmedStemParts?: string[];
   instrumentConfirmationStatus?: "pending" | "confirmed";

@@ -79,6 +79,12 @@ test("metadata job: probes main + stem, keeps decimals, flags mismatches, does n
   assert.ok(song.rhythm);
   assert.ok(["low_confidence", "insufficient_evidence"].includes(song.rhythm.quality.overall));
   assert.notEqual(song.rhythm.tempo.status, "succeeded", "100ms envelope must not claim final tempo analysis");
+  assert.equal(done.result.chordCandidates, true);
+  assert.ok(!done.result.pending.includes("auto-chords"));
+  assert.equal(song.chordCandidates.status, "candidate", "chords are suggestions, never final");
+  assert.equal(song.chordCandidates.sourceAssetId, song.assets[0].id);
+  assert.ok(Array.isArray(song.chordCandidates.chords));
+  assert.deepEqual(song.futureCodes ?? [], [], "user chord list is untouched");
   assert.equal(song.assets[0].storageKey, undefined);
 });
 

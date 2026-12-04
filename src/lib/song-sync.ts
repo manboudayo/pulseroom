@@ -35,6 +35,7 @@ export function mergeRestoredSong(current: SongProject, serverSong: ServerSongRe
     stems,
     rhythm: serverSong.rhythm ? normalizeServerRhythm(serverSong.rhythm, current.rhythm, durationSec) : current.rhythm,
     audioMeta: serverSong.audioMeta ?? current.audioMeta ?? null,
+    chordCandidates: serverSong.chordCandidates ?? current.chordCandidates ?? null,
     manualRhythmOverrides: serverSong.manualRhythmOverrides ?? current.manualRhythmOverrides ?? null,
     analysisJobId: serverSong.analysisJobId ?? current.analysisJobId,
     updatedAt: new Date().toISOString(),
@@ -70,6 +71,7 @@ export function applyAnalyzedSong(current: SongProject, song: ServerSongRecord):
     ...current,
     durationSec,
     audioMeta: song.audioMeta ?? current.audioMeta ?? null,
+    chordCandidates: song.chordCandidates ?? current.chordCandidates ?? null,
     rhythm: song.rhythm ? normalizeServerRhythm(song.rhythm, current.rhythm, durationSec) : current.rhythm,
     updatedAt: new Date().toISOString(),
   };

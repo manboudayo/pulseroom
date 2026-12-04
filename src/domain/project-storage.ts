@@ -1,4 +1,4 @@
-import type { AudioMetaSummary, ManualRhythmOverrides, RhythmAnalysis, SongProject, TrackAsset } from "./music";
+import type { AudioMetaSummary, ChordCandidates, ManualRhythmOverrides, RhythmAnalysis, SongProject, TrackAsset } from "./music";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -90,6 +90,7 @@ export function restoreProject(value: unknown, fallback: SongProject): SongProje
     manualRhythmOverrides: restoreManualOverrides(value.manualRhythmOverrides),
     audioMeta: isRecord(value.audioMeta) ? (value.audioMeta as unknown as AudioMetaSummary) : null,
     futureCodes: Array.isArray(value.futureCodes) ? value.futureCodes : fallback.futureCodes,
+    chordCandidates: isRecord(value.chordCandidates) && Array.isArray(value.chordCandidates.chords) ? (value.chordCandidates as unknown as ChordCandidates) : null,
     analysisJobId: typeof value.analysisJobId === "string" ? value.analysisJobId : null,
     updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : fallback.updatedAt,
   };

@@ -7,8 +7,9 @@ import { execFile } from "node:child_process";
 import { decodeAudioEnvelope } from "./audio-envelope.mjs";
 import { analysisInputAssetIds, analysisRevision, sameAnalysisInputs, selectAnalysisTargets } from "./analysis-inputs.mjs";
 import { analyzeRhythmSources } from "./rhythm-analysis.mjs";
+import { buildChordCandidates, CHORD_SAMPLE_RATE, decodeAudioPcm } from "./chord-candidates.mjs";
 
-export const PENDING_STAGES = ["tempo-map", "beat-grid", "stem-separation", "forced-alignment", "realtime-follow", "auto-chords"];
+export const PENDING_STAGES = ["tempo-map", "beat-grid", "stem-separation", "forced-alignment", "realtime-follow"];
 
 function downsampleEnvelope(envelope, factor = 10) {
   const result = [];
@@ -115,6 +116,16 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
           envelope: coarse,
         };
       }
+      const rhythm = analyzeRhythmSources(fineRhythmSources, results.main.durationSec, { sampleRate: results.main.sampleRate ?? 48_000 });
+      // Chord candidates are optional: a failure here becomes a warning, never a failed job.
+      let chordCandidates = null;
+      try {
+        await update(job, { stage: "auto-chords", progress: 96 });
+        const pcm = await decodeAudioPcm(await resolveLocalPath(main.storageKey), { ffmpegPath, sampleRate: CHORD_SAMPLE_RATE, maxSeconds: 15 * 60 });
+        chordCandidates = { sourceAssetId: main.id, ...buildChordCandidates(pcm, CHORD_SAMPLE_RATE, { beats: rhythm?.beatGrid?.beats ?? [], generatedAt: now() }) };
+      } catch (error) {
+        warnings.push(`コード候補の推定に失敗しました（${error instanceof Error ? error.message : "unknown_error"}）`);
+      }
       if (!alive(job, song)) return;
       const currentRevision = analysisRevision(song);
       const currentInputAssetIds = analysisInputAssetIds(song);
@@ -122,12 +133,12 @@ export function createWorker({ getStore, persistStore, storage, ffprobePath = "f
         await update(job, { status: "superseded", error: "analysis_input_changed", finishedAt: now() });
         return;
       }
-      const rhythm = analyzeRhythmSources(fineRhythmSources, results.main.durationSec, { sampleRate: results.main.sampleRate ?? 48_000 });
       song.audioMeta = { sourceAssetId: main.id, probedAt: now(), main: results.main, stems, warnings };
       song.audioFeatures = { version: 1, method: "ffmpeg-f32le-rms-peak", generatedAt: now(), sources: featureSources };
       song.rhythm = rhythm;
+      song.chordCandidates = chordCandidates;
       song.updatedAt = now();
-      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, rhythmCandidate: true, pending: PENDING_STAGES, warnings } });
+      await update(job, { status: "succeeded", progress: 100, finishedAt: now(), result: { metadataOnly: true, featureEnvelope: true, rhythmCandidate: true, chordCandidates: Boolean(chordCandidates), pending: PENDING_STAGES, warnings } });
     } catch (error) {
       if (!getStore().jobs.includes(job) || job.status === "superseded") return;
       const code = error instanceof Error ? error.message : "unknown_error";

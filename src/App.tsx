@@ -6,7 +6,7 @@ import { LyricsView } from "./components/LyricsView";
 import { PracticeView } from "./components/PracticeView";
 import { TopBar } from "./components/TopBar";
 import type { AppView } from "./domain/app-state";
-import type { ManualRhythmOverrides, SelectableStemPart, SongProject, StemAsset, TrackAsset } from "./domain/music";
+import type { ChordCandidate, ManualRhythmOverrides, SelectableStemPart, SongProject, StemAsset, TrackAsset } from "./domain/music";
 import { restoreProject, toPersistableProject } from "./domain/project-storage";
 import { useApiSync } from "./hooks/useApiSync";
 import { useAuth } from "./hooks/useAuth";
@@ -24,6 +24,7 @@ import {
 } from "./lib/api";
 import { assetKindForFile, makeInitialProject, parseLyrics } from "./lib/lyrics";
 import { byStart, cursorAt } from "./lib/practice-cursor";
+import { adoptChordCandidates } from "./lib/chord-candidates";
 import { applyManualRhythmOverrides } from "./lib/rhythm";
 import { useViewportLayout } from "./lib/viewport";
 
@@ -385,6 +386,10 @@ export default function App() {
     setCodeEndSec("");
   };
 
+  const adoptCandidates = (chords: ChordCandidate[]) => {
+    updateProject({ futureCodes: adoptChordCandidates(project.futureCodes, chords) });
+  };
+
   const deleteCodeEvent = (id: string) => {
     updateProject({ futureCodes: project.futureCodes.filter((c) => c.id !== id) });
   };
@@ -624,6 +629,7 @@ export default function App() {
             onAlignLyrics={() => void handleAlignLyrics()}
             onAddCodeEvent={addCodeEvent}
             onDeleteCodeEvent={deleteCodeEvent}
+            onAdoptChordCandidates={adoptCandidates}
             onSeekTo={(sec) => {
               seekTo(sec);
               setView("practice");
