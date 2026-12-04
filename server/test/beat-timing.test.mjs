@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   fitBeatGrid,
   fitGridWithAnchor,
+  fitVariableGrid,
   refineOnsetTime,
   TIMING_PASS_MAX_MS,
   TIMING_PASS_P95_MS,
@@ -166,4 +167,58 @@ test("decoded audio end to end: off-frame 117.3 BPM grid within 0.2 ms of the tr
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+/** Beats with tempo changes; the beat that crosses a change point keeps the old spacing. */
+function changingBeats(first, parts) {
+  const out = [];
+  let t = first;
+  let start = 0;
+  for (const [bpm, len] of parts) {
+    const end = start + len;
+    while (t < end) { out.push(t); t += 60 / bpm; }
+    start = end;
+  }
+  return { times: out, durationSec: start };
+}
+const maxErrMs = (grid, truth) => Math.max(...nearestErrorMs(grid, truth).map(Math.abs));
+
+for (const [name, first, parts, coarse] of [
+  ["100→140, coarse change 0.4 s early", 0.6, [[100, 30], [140, 30]], [[0.6, 100.02], [29.6, 139.9]]],
+  ["96.5→123.25, coarse change 0.75 s late", 0.1234, [[96.5, 20.37], [123.25, 25]], [[0.12, 96.49], [21.12, 123.3]]],
+  ["120→90→150", 0.25, [[120, 15], [90, 15], [150, 15]], [[0.25, 120], [15.25, 90.1], [29.25, 149.9]]],
+]) {
+  test(`piecewise fit: ${name} lands within 0.001 ms with the right change points`, () => {
+    const { times, durationSec } = changingBeats(first, parts);
+    const segments = coarse.map(([startSec, bpm], i) => ({ startSec, endSec: coarse[i + 1]?.[0] ?? durationSec, bpm, confidence: 0.5 }));
+    const result = fitVariableGrid(times.map((timeSec) => ({ timeSec })), segments, durationSec);
+    const grid = result.beats.map((b) => b.timeSec);
+    assert.ok(maxErrMs(grid, times) < 0.001, `max ${maxErrMs(grid, times).toFixed(4)} ms`);
+    const spurious = grid.filter((g) => g > times[0] + 0.01 && g < times.at(-1) - 0.01 && !times.some((t) => Math.abs(t - g) < 1e-4));
+    assert.deepEqual(spurious, [], "no beats where the music has none");
+    parts.forEach(([bpm], i) => assert.ok(Math.abs(result.segments[i].bpm - bpm) < 1e-6, `piece ${i} bpm ${result.segments[i].bpm}`));
+  });
+}
+
+test("piecewise fit tolerates jitter, off-beat notes and a silent bar at the change", () => {
+  let seed = 5;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const { times, durationSec } = changingBeats(0.4, [[110, 25], [132, 25]]);
+  const onsets = [];
+  for (const t of times) {
+    if (t > 23.5 && t < 25.6) continue; // a silent stretch across the change
+    onsets.push({ timeSec: t + rnd() * 0.002 });
+    if (rnd() > 0.3) onsets.push({ timeSec: t + (t < 25 ? 60 / 110 : 60 / 132) / 2 }); // eighth notes
+  }
+  const result = fitVariableGrid(onsets, [{ startSec: 0.4, bpm: 110 }, { startSec: 24, bpm: 132 }], durationSec);
+  const audible = times.filter((t) => t < 23.5 || t > 25.6);
+  assert.ok(maxErrMs(result.beats.map((b) => b.timeSec), audible) < 1, `max ${maxErrMs(result.beats.map((b) => b.timeSec), audible).toFixed(3)} ms`);
+  const spacing = result.beats.slice(1).map((b, i) => b.timeSec - result.beats[i].timeSec);
+  assert.ok(spacing.every((d) => d > 0.4 && d < 0.6), "the silent gap is filled with plausible beats");
+});
+
+test("piecewise fit returns null when a piece has too few onsets", () => {
+  const onsets = Array.from({ length: 20 }, (_, i) => ({ timeSec: i * 0.5 }));
+  assert.equal(fitVariableGrid(onsets, [{ startSec: 0, bpm: 120 }, { startSec: 30, bpm: 90 }], 40), null);
+  assert.equal(fitVariableGrid(onsets, [{ startSec: 0, bpm: 120 }], 10), null);
 });

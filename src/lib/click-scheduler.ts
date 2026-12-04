@@ -127,3 +127,58 @@ export class PositionEstimator {
     return intercept + contextNow * rate;
   }
 }
+
+/** Beat spacing (song seconds) around index i of a sorted grid, or null if there is no neighbour. */
+export function beatIntervalAt(beats: ClickBeat[], index: number): number | null {
+  if (beats.length < 2) return null;
+  const i = Math.max(0, Math.min(beats.length - 2, index));
+  const d = beats[i + 1].timeSec - beats[i].timeSec;
+  return d > 0 ? d : null;
+}
+
+export interface CountInPlan {
+  /** Count-in clicks on the AudioContext (output) timeline. */
+  clicks: { at: number; accent: boolean }[];
+  /** The song's next beat, which lands exactly one interval after the last count-in click. */
+  firstBeat: { index: number; at: number; accent: boolean } | null;
+  /** When the song position must be at `positionSec` for that to happen. */
+  playAt: number;
+}
+
+/**
+ * Count-in that flows into the song: clicks spaced by the beat interval at the start
+ * position, and a playback start time chosen so the song's next beat arrives one interval
+ * after the last count-in click. Accents follow the bar position of the beats it stands in for.
+ */
+export function planCountIn(options: {
+  beats: ClickBeat[];
+  positionSec: number;
+  rate: number;
+  count: number;
+  now: number;
+  fallbackIntervalSec: number;
+  beatsPerBar: number;
+  leadInSec?: number;
+}): CountInPlan {
+  const { beats, positionSec, count, now } = options;
+  const rate = options.rate > 0 ? options.rate : 1;
+  const perBar = Math.max(1, Math.floor(options.beatsPerBar));
+  const index = firstBeatAtOrAfter(beats, positionSec);
+  const songInterval = beatIntervalAt(beats, index) ?? options.fallbackIntervalSec;
+  const interval = songInterval / rate;
+  const next = beats[index];
+  // Without a beat ahead, start the song right after the count-in.
+  const lead = next ? (next.timeSec - positionSec) / rate : 0;
+  const firstClick = now + (options.leadInSec ?? 0.1);
+  const nextBeatInBar = next ? next.beatInBar : 0;
+  const clicks = Array.from({ length: Math.max(0, count) }, (_, k) => ({
+    at: firstClick + k * interval,
+    accent: ((((nextBeatInBar - (count - k)) % perBar) + perBar) % perBar) === 0,
+  }));
+  const firstBeatAt = firstClick + count * interval;
+  return {
+    clicks,
+    firstBeat: next ? { index, at: firstBeatAt, accent: next.beatInBar === 0 } : null,
+    playAt: Math.max(now + 0.02, firstBeatAt - lead),
+  };
+}

@@ -223,3 +223,136 @@ export function validateTimingWindows(beats, onsets, durationSec, periodSec, win
   }
   return windows;
 }
+
+/** Circular mean of onset phases → an offset that puts beats on the onsets. */
+function phaseOffset(times, periodSec) {
+  let x = 0, y = 0;
+  for (const t of times) { const a = (2 * Math.PI * t) / periodSec; x += Math.cos(a); y += Math.sin(a); }
+  const angle = Math.atan2(y, x);
+  return ((angle / (2 * Math.PI)) * periodSec + periodSec) % periodSec;
+}
+
+function fitSegment(onsets, fromSec, toSec, bpm) {
+  const inside = onsets.filter((o) => o.timeSec >= fromSec && o.timeSec < toSec);
+  if (inside.length < 6) return null;
+  const period = 60 / bpm;
+  return fitBeatGrid(inside, { bpm, offsetSec: phaseOffset(inside.map((o) => o.timeSec), period) });
+}
+
+/** Distance (s) from t to the nearest beat of a fitted grid. */
+function beatDistance(fit, t) {
+  const k = Math.round((t - fit.offsetSec) / fit.periodSec);
+  return Math.abs(t - (fit.offsetSec + k * fit.periodSec));
+}
+
+/**
+ * Where the tempo actually changes: the split of onsets near the coarse boundary that
+ * best agrees with the grid before (fitA) and after (fitB). Unmatched onsets cost the
+ * match tolerance, so the split cannot hide notes by pushing them to the wrong side.
+ * Returns the last onset kept on the old tempo and the first onset on the new one.
+ */
+function bestSwitch(onsets, fitA, fitB, aroundSec, radiusSec) {
+  const near = onsets.filter((o) => Math.abs(o.timeSec - aroundSec) <= radiusSec).map((o) => o.timeSec).sort((a, b) => a - b);
+  if (near.length < 2) return { lastA: aroundSec - fitA.periodSec / 2, firstB: aroundSec + fitB.periodSec / 2 };
+  const capA = MATCH_FRACTION * fitA.periodSec;
+  const capB = MATCH_FRACTION * fitB.periodSec;
+  const costA = near.map((t) => Math.min(beatDistance(fitA, t), capA));
+  const costB = near.map((t) => Math.min(beatDistance(fitB, t), capB));
+  let best = Infinity;
+  let bestIndex = 0;
+  // split before near[i]: onsets [0, i) use A, [i, n) use B
+  let left = 0;
+  let right = costB.reduce((sum, v) => sum + v, 0);
+  for (let i = 0; i <= near.length; i += 1) {
+    if (left + right < best - 1e-12) { best = left + right; bestIndex = i; }
+    if (i < near.length) { left += costA[i]; right -= costB[i]; }
+  }
+  // Only onsets that sit on their own grid mark the ends of the two pieces.
+  const onA = near.slice(0, bestIndex).filter((t) => beatDistance(fitA, t) < capA);
+  const onB = near.slice(bestIndex).filter((t) => beatDistance(fitB, t) < capB);
+  const lastA = onA.length ? onA[onA.length - 1] : (onB.length ? onB[0] - fitA.periodSec : aroundSec);
+  const firstB = onB.length ? onB[0] : lastA + fitB.periodSec;
+  return { lastA, firstB };
+}
+
+/** Nearest beat of a fitted grid to t. */
+function snap(fit, t) {
+  return fit.offsetSec + Math.round((t - fit.offsetSec) / fit.periodSec) * fit.periodSec;
+}
+
+/**
+ * Tempo-following grid fitted piece by piece to the anchor's onsets. The coarse tempo map
+ * gives the pieces; each piece's tempo and phase are refitted, and each change point is
+ * moved to where the onsets say the tempo changed. A gap with no onsets between the old
+ * tempo's last beat and the new tempo's first beat is filled with evenly spaced beats.
+ * Returns null when a piece has too few onsets to fit (callers fall back to the coarse grid).
+ */
+export function fitVariableGrid(onsets, segments, durationSec, options = {}) {
+  const list = (Array.isArray(onsets) ? onsets : []).filter((o) => Number.isFinite(o?.timeSec)).sort((a, b) => a.timeSec - b.timeSec);
+  const segs = (Array.isArray(segments) ? segments : []).filter((s) => s && s.bpm > 0 && Number.isFinite(s.startSec));
+  if (segs.length < 2 || list.length < 12 || !(durationSec > 0)) return null;
+  const radiusSec = options.searchRadiusSec ?? 4;
+  // Each change point: [lastA, firstB]; coarse at first (a zero-width point).
+  let changes = segs.slice(1).map((s) => ({ lastA: s.startSec, firstB: s.startSec }));
+  let fits = [];
+  for (let pass = 0; pass < 3; pass += 1) {
+    fits = [];
+    for (let i = 0; i < segs.length; i += 1) {
+      const prev = changes[i - 1];
+      const next = changes[i];
+      // On the first pass keep away from the uncertain coarse change points.
+      const margin = pass === 0 ? radiusSec / 2 : 0;
+      const from = prev ? prev.firstB + margin - 1e-6 : 0;
+      const to = next ? next.lastA - margin + 1e-6 : durationSec + 1;
+      const fit = fitSegment(list, from, Math.max(from, to), fits[i]?.bpm ?? segs[i].bpm);
+      if (!fit) return null;
+      fits.push(fit);
+    }
+    changes = changes.map((c, i) => bestSwitch(list, fits[i], fits[i + 1], (c.lastA + c.firstB) / 2, radiusSec));
+  }
+  const beats = [];
+  const push = (t, bpm, confidence) => {
+    const last = beats[beats.length - 1];
+    if (t < -1e-9 || t > durationSec + 1e-9) return;
+    if (last && t - last.timeSec <= 0.5 * Math.min(60 / bpm, 60 / last.bpm)) return;
+    beats.push({ timeSec: Math.max(0, t), bpm, confidence });
+  };
+  for (let i = 0; i < fits.length; i += 1) {
+    const fit = fits[i];
+    const confidence = segs[i].confidence ?? null;
+    const start = i === 0 ? 0 : snap(fit, changes[i - 1].firstB);
+    const end = i === fits.length - 1 ? durationSec : snap(fit, changes[i].lastA);
+    for (let k = Math.ceil((start - fit.offsetSec) / fit.periodSec - 1e-6); ; k += 1) {
+      const t = fit.offsetSec + k * fit.periodSec;
+      if (t > end + 1e-6) break;
+      push(t, fit.bpm, confidence);
+    }
+    if (i < fits.length - 1) {
+      // Fill the gap up to the next piece's first beat with evenly spaced beats.
+      const nextFit = fits[i + 1];
+      const gapStart = beats[beats.length - 1]?.timeSec ?? end;
+      const gapEnd = snap(nextFit, changes[i].firstB);
+      const intervals = Math.max(1, Math.round((2 * (gapEnd - gapStart)) / (fit.periodSec + nextFit.periodSec)));
+      for (let j = 1; j < intervals; j += 1) push(gapStart + ((gapEnd - gapStart) * j) / intervals, 60 / ((gapEnd - gapStart) / intervals), confidence);
+    }
+  }
+  // A piece starts at the beat where its first interval begins (the beat just before its
+  // first own beat), which is the earliest moment the new tempo can be heard.
+  const pieceStart = (i) => {
+    if (i === 0) return 0;
+    const first = snap(fits[i], changes[i - 1].firstB);
+    let before = 0;
+    for (const beat of beats) { if (beat.timeSec < first - 1e-6) before = beat.timeSec; else break; }
+    return before;
+  };
+  const starts = fits.map((_, i) => pieceStart(i));
+  return {
+    beats,
+    segments: fits.map((fit, i) => ({
+      startSec: starts[i],
+      endSec: i === fits.length - 1 ? durationSec : starts[i + 1],
+      bpm: fit.bpm,
+      confidence: segs[i].confidence ?? null,
+    })),
+  };
+}
