@@ -226,6 +226,20 @@ export async function uploadAssetToServer(
   return { ok: true, asset: body.asset };
 }
 
+/** Exchanges a still-valid session token for a fresh one. Returns null when the server rejects it (401). */
+export async function refreshSessionOnServer(token: string): Promise<string | null | "offline"> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/auth/refresh`, { method: "POST", headers: apiHeaders(token) });
+  } catch {
+    return "offline";
+  }
+  if (response.status === 401) return null;
+  if (!response.ok) return "offline";
+  const body = (await response.json().catch(() => ({}))) as { token?: string };
+  return body.token ?? "offline";
+}
+
 export async function loginOnServer(email: string, code: string): Promise<string> {
   const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
     method: "POST",
