@@ -81,7 +81,11 @@ function normalizeOptions(options) {
       isFiniteNumber(value) ? Math.max(0, value) : (defaultPrior[length] ?? 0),
     );
   }
+  const beatParity = source.beatParity === 0 || source.beatParity === 1 ? source.beatParity : null;
+  const offbeatPenalty = isFiniteNumber(source.offbeatPenalty) ? Math.max(0, source.offbeatPenalty) : 0;
   return {
+    beatParity,
+    offbeatPenalty,
     pulseUnit,
     allowedLengths,
     changePenalty,
@@ -121,6 +125,17 @@ function normalizePulses(pulses) {
 // Each bar head earns accentWeight × (accent − threshold): positive only on pulses that look
 // like downbeats, so neither splitting at weak pulses nor merging over a strong one pays.
 // The threshold separates "downbeat-like" from "ordinary" accents for this song (Otsu).
+/**
+ * A bar that starts on an off-beat eighth (beatParity known) costs offbeatPenalty: a downbeat
+ * normally sits on a quarter beat. The exception is a run of the same odd length (7/8 7/8):
+ * its second bar starts off the beat by design, and the run lands back on the beat.
+ */
+function offbeatCost(startIndex, length, previousLength, options) {
+  if (options.beatParity === null || startIndex % 2 === options.beatParity) return 0;
+  if (previousLength !== null && previousLength % 2 === 1 && length === previousLength) return 0;
+  return options.offbeatPenalty;
+}
+
 function getBarPenalty(pulses, startIndex, length, options) {
   const headAccent = pulses[startIndex].accent;
   const endIndex = Math.min(pulses.length, startIndex + length);
@@ -271,7 +286,7 @@ export function estimateMeterMap(pulses, options = {}) {
     const dp = Array.from({ length: count }, () => new Map());
     for (let startIndex = 0; startIndex <= maxStartIndex; startIndex += 1) {
       for (const length of normalizedOptions.allowedLengths) {
-        dp[startIndex].set(length, { score: getBarPenalty(normalizedPulses, startIndex, length, normalizedOptions), prev: null, first: startIndex });
+        dp[startIndex].set(length, { score: getBarPenalty(normalizedPulses, startIndex, length, normalizedOptions) - offbeatCost(startIndex, length, null, normalizedOptions), prev: null, first: startIndex });
       }
     }
     for (let startIndex = 0; startIndex < count; startIndex += 1) {
@@ -282,6 +297,7 @@ export function estimateMeterMap(pulses, options = {}) {
           const candidateScore =
             state.score +
             getBarPenalty(normalizedPulses, nextIndex, nextLength, normalizedOptions) -
+            offbeatCost(nextIndex, nextLength, previousLength, normalizedOptions) -
             (nextLength === previousLength ? 0 : normalizedOptions.changePenalty);
           const existing = dp[nextIndex].get(nextLength);
           if (!existing || candidateScore > existing.score) {

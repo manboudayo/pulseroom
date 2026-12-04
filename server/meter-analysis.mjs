@@ -179,6 +179,16 @@ export function meterSegments(bars) {
   return segments;
 }
 
+const OFFBEAT_PENALTY = Number(process.env.PULSEROOM_OFFBEAT_PENALTY ?? 1.0);
+
+/** The eighth-pulse parity (0 or 1) where most of the song's bar lines fall, weighted by bar length. */
+export function downbeatParity(bars) {
+  const votes = [0, 0];
+  for (const b of bars ?? []) votes[b.startIndex % 2] += b.length;
+  if (votes[0] + votes[1] === 0) return null;
+  return votes[0] >= votes[1] ? 0 : 1;
+}
+
 /**
  * In a song whose home bar is 8 eighths (4/4), two 2/4 bars in a row are almost always one 4/4
  * bar whose downbeat accent was no stronger than its beat 3; join such pairs. A single 2/4
@@ -216,7 +226,11 @@ export function analyzeMeterAndTempo(pcm, sampleRate, rhythm, durationSec) {
   if (!grid || grid.pulses.length < 8) return null;
   const pulses = followGradualTempo(grid, anchorTimes, durationSec);
   const accents = pulseAccents(pcm, sampleRate, pulses.map((p) => p.timeSec));
-  const meter = estimateMeterMap(accents.map((a) => ({ timeSec: a.timeSec, accent: a.accent })), { pulseUnit: 8 });
+  const accentPulses = accents.map((a) => ({ timeSec: a.timeSec, accent: a.accent }));
+  // Pass 1 finds where most bars start (which eighth parity carries the downbeats);
+  // pass 2 charges bars that start on the other parity, so a stray 5/8 cannot shift the rest.
+  const firstPass = estimateMeterMap(accentPulses, { pulseUnit: 8 });
+  const meter = estimateMeterMap(accentPulses, { pulseUnit: 8, beatParity: downbeatParity(firstPass.bars), offbeatPenalty: OFFBEAT_PENALTY });
   meter.bars = joinHalfBars(meter.bars);
   const bars = meter.bars.map((b) => {
     const { numerator, denominator } = barMeter(b.length, (p) => accents[b.startIndex + p]?.onset ?? 0);

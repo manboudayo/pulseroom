@@ -279,3 +279,20 @@ test("joinHalfBars joins 2/4 pairs only in a 4/4 song", async () => {
   const fiveFour = [bar(0, 10), bar(10, 10), bar(20, 4), bar(24, 4), bar(28, 10)];
   assert.deepEqual(joinHalfBars(fiveFour).map((b) => b.length), [10, 10, 4, 4, 10]);
 });
+
+test("offbeatPenalty keeps downbeats on the beat parity but allows a 7/8 pair", () => {
+  // 4/4 bars (8 eighths) with one 7/8 pair in the middle; accents on every bar head
+  const lengths = [8, 8, 8, 7, 7, 8, 8, 8];
+  const heads = new Set();
+  let at = 0;
+  for (const l of lengths) { heads.add(at); at += l; }
+  const pulses = Array.from({ length: at }, (_, i) => ({ timeSec: i * 0.25, accent: heads.has(i) ? 1 : 0.1 }));
+  const plain = estimateMeterMap(pulses, { pulseUnit: 8 });
+  const guarded = estimateMeterMap(pulses, { pulseUnit: 8, beatParity: 0, offbeatPenalty: 1 });
+  assert.deepEqual(guarded.bars.map((b) => b.length), lengths);
+  assert.deepEqual(plain.bars.map((b) => b.length), lengths);
+  // a lone weak off-beat accent does not pull the rest of the song off the beat
+  const shifted = pulses.map((p, i) => (i === 21 ? { ...p, accent: 0.6 } : p));
+  const lone = estimateMeterMap(shifted, { pulseUnit: 8, beatParity: 0, offbeatPenalty: 1 });
+  assert.deepEqual(lone.bars.map((b) => b.length), lengths);
+});

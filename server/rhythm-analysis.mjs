@@ -351,7 +351,8 @@ export function chooseBeatLevel(candidates, consensusOnsets) {
     const self = contrast(bpm);
     const faster = contrast(bpm * 1.5);
     const slower = contrast(bpm / 1.5);
-    const asSlow = self.beat - self.third < faster.beat - faster.half - CONTRAST_MARGIN;
+    // Above ~260 BPM a "beat" grid is really a subdivision, so it is not a rival grouping.
+    const asSlow = bpm * 1.5 <= 260 && self.beat - self.third < faster.beat - faster.half - CONTRAST_MARGIN;
     const asFast = self.beat - self.half < slower.beat - slower.third - CONTRAST_MARGIN;
     return asSlow || asFast;
   };
