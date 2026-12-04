@@ -55,6 +55,7 @@ export default function App() {
 
   const [view, setView] = useState<AppView>("dashboard");
   const [clickEnabled, setClickEnabled] = useState(true);
+  const [followTempo, setFollowTempo] = useState(false);
   const [clickVolume, setClickVolume] = useState(0.28);
   const [countInBeats, setCountInBeats] = useState<0 | 4 | 8>(4);
   const [tempoMultiplier, setTempoMultiplier] = useState(1);
@@ -129,10 +130,18 @@ export default function App() {
   const selectedAsset = project.assets.find((asset) => asset.id === project.sourceAssetId);
   const loopSection = project.sections.find((section) => section.id === loopSectionId);
 
+  // The click alone switches to the tempo-following grid; every display keeps the constant grid.
+  const tempoFollowAvailable = Boolean(effectiveRhythm.variableBeatGrid && effectiveRhythm.variableBeatGrid.length >= 2);
+  const clickRhythm = useMemo(
+    () => (followTempo && tempoFollowAvailable && effectiveRhythm.variableBeatGrid
+      ? { ...effectiveRhythm, beatGrid: effectiveRhythm.variableBeatGrid }
+      : effectiveRhythm),
+    [followTempo, tempoFollowAvailable, effectiveRhythm],
+  );
   const playback = usePlayback({
     audioUrl,
     durationSec: project.durationSec,
-    rhythm: effectiveRhythm,
+    rhythm: clickRhythm,
     tempoMultiplier,
     loopSection,
     clickEnabled,
@@ -582,6 +591,9 @@ export default function App() {
             onSetSettingsOpen={setSettingsOpen}
             onSetPracticeMode={setPracticeMode}
             onToggleClick={() => setClickEnabled((v) => !v)}
+            tempoFollowAvailable={tempoFollowAvailable}
+            followTempo={followTempo && tempoFollowAvailable}
+            onToggleFollowTempo={() => setFollowTempo((v) => !v)}
             onSetClickVolume={setClickVolume}
             onSetCountInBeats={setCountInBeats}
             onSetDemoMeter={setMeterOverride}

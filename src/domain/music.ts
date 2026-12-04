@@ -81,6 +81,8 @@ export interface RhythmAnalysis {
   candidates?: TempoCandidate[];
   sourceLabels?: string[];
   algorithmVersion?: string;
+  /** Tempo-following click grid from a variable tempo map. A candidate: used only when the user turns it on. */
+  variableBeatGrid?: BeatMarker[] | null;
 }
 
 /** User manual corrections kept strictly separate from raw server analysis output. */

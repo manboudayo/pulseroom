@@ -3,6 +3,7 @@
 // fractional BPM candidates with parabolic lag refinement, phase alignment, and
 // 10-second verification windows without falsely claiming final certainty when
 // frame resolution or evidence is insufficient.
+import { buildVariableBeatGrid } from "./variable-beat-grid.mjs";
 import { buildTempoMap } from "./tempo-map.mjs";
 
 function finite(value, fallback = 0) {
@@ -477,6 +478,7 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
     : hasFineResolution
       ? "provisional_onset_consensus_requires_user_review"
       : "coarse_envelope_resolution_requires_user_review";
+  const tempoMap = tempoMapResult(consensusOnsets, finalBpm, Number(durationSec), selected.score, qualityOverall);
 
   return {
     schemaVersion: 2,
@@ -486,7 +488,8 @@ export function analyzeRhythmSources(sources, durationSec, options = {}) {
     quality: { overall: qualityOverall, reason: qualityReason },
     tempo: { status: qualityOverall, bpm: finalBpm, selectedBpm: finalBpm, candidates: refinedCandidates },
     beatGrid: { status: qualityOverall, source: "onset_consensus_candidate", bpm: finalBpm, offsetSec: phaseOffsetSec, beats },
-    tempoMap: tempoMapResult(consensusOnsets, finalBpm, Number(durationSec), selected.score, qualityOverall),
+    tempoMap,
+    variableBeatGrid: variableBeatGridResult(tempoMap, phaseOffsetSec, Number(durationSec), sampleRate),
     windowValidation: { status: "not_implemented", windows: legacyWindows },
     featureEvents: perSourceOnsets.slice(0, 2000),
     consensusOnsets: consensusOnsets.slice(0, 1000),
@@ -521,6 +524,21 @@ function tempoMapResult(consensusOnsets, finalBpm, durationSec, score, qualityOv
       bpm: segment.bpm,
       confidence: Number(segment.confidence.toFixed(4)),
     })),
+  };
+}
+
+/**
+ * Tempo-following beat grid, offered only when the tempo map found tempo changes.
+ * Always a candidate: the click uses it only after the user turns "follow tempo" on.
+ */
+function variableBeatGridResult(tempoMap, firstBeatSec, durationSec, sampleRate) {
+  if (!tempoMap?.isVariable) return null;
+  const beats = buildVariableBeatGrid({ segments: tempoMap.segments, firstBeatSec, durationSec, sampleRate });
+  if (beats.length < 2) return null;
+  return {
+    status: "candidate",
+    source: "tempo_map_candidate",
+    beats: beats.map((beat) => ({ timeSec: Number(beat.timeSec.toFixed(6)), sampleIndex: beat.sampleIndex, bpm: beat.bpm, confidence: beat.confidence })),
   };
 }
 

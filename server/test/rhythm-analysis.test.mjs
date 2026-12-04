@@ -186,4 +186,20 @@ test("tempo change is surfaced as a review-only tempo map without changing the c
   assert.ok(Math.abs(result.tempoMap.segments[0].endSec - 30) < 4);
   assert.notEqual(result.quality.overall, "ready");
   assert.equal(result.beatGrid.bpm, result.tempo.bpm);
+  // Tempo-following grid is offered as a candidate alongside the constant grid.
+  const follow = result.variableBeatGrid;
+  assert.equal(follow.status, "candidate");
+  const gaps = follow.beats.slice(1).map((b, k) => b.timeSec - follow.beats[k].timeSec);
+  assert.ok(Math.abs(gaps[2] - 60 / result.tempoMap.segments[0].bpm) < 1e-3, "early beats follow the first tempo");
+  assert.ok(Math.abs(gaps.at(-2) - 60 / result.tempoMap.segments[1].bpm) < 1e-3, "late beats follow the second tempo");
+  assert.ok(follow.beats.every((b, k) => k === 0 || b.timeSec > follow.beats[k - 1].timeSec));
+});
+
+test("constant-tempo input does not offer a tempo-following grid", () => {
+  const frameSec = 0.01;
+  const envelope = [];
+  for (let i = 0; i < 3000; i += 1) envelope.push((i * frameSec) % 0.5 < frameSec * 2 ? 1 : 0);
+  const result = analyzeRhythmSources([{ label: "main", frameSec, envelope }], 30);
+  assert.equal(result.tempoMap.isVariable, false);
+  assert.equal(result.variableBeatGrid, null);
 });
