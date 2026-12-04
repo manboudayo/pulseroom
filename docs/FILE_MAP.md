@@ -55,7 +55,7 @@
 | `tempo-map.mjs` | テンポが変わる大まかな区間を見つける（細かい位置は beat-timing.mjs が決め直す） | — | `rhythm-analysis.mjs` | — |
 | `tempo-octave.mjs` | 局所テンポの倍・半分の取り違えを直し、本当のテンポ変化だけを区間として残す | — | `rhythm-analysis.mjs` | — |
 | `variable-beat-grid.mjs` | 区間ごとのテンポから拍を並べる（beat-timing.mjs の当てはめが失敗したときの予備） | — | `rhythm-analysis.mjs` | — |
-| `worker.mjs` | 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない | `analysis-inputs.mjs` `audio-envelope.mjs` `chord-candidates.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` `stem-separation.mjs` | `index.mjs` | `node:child_process` |
+| `worker.mjs` | 解析ジョブを1件ずつ処理する（メタデータ → リズム解析 → コード候補）。HTTPの中では重い処理をしない | `analysis-inputs.mjs` `audio-envelope.mjs` `chord-candidates.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` `stem-separation.mjs` | `index.mjs` | `node:child_process` `node:crypto` `node:fs` `node:path` |
 
 ## サーバー：取り込み
 

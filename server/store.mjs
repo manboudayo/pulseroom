@@ -45,10 +45,10 @@ export function createConfiguredStore({ dataFile, databaseUrl }) {
 // storageKey is a server-side path and must never leave the API.
 export function publicAsset(asset) { const { storageKey: _storageKey, ...rest } = asset; return rest; }
 export function publicSong(song) {
-  return { ...song, assets: (song.assets ?? []).map(publicAsset), stems: (song.stems ?? []).map(publicAsset), analysisJobId: song.analysisJobId ?? null };
+  return { ...song, assets: (song.assets ?? []).map(publicAsset), stems: (song.stems ?? []).map(publicAsset), autoStems: (song.autoStems ?? []).map(publicAsset), analysisJobId: song.analysisJobId ?? null };
 }
-export function songBytes(song) { return [...(song.assets ?? []), ...(song.stems ?? [])].reduce((sum, asset) => sum + (Number(asset.bytes) || 0), 0); }
+export function songBytes(song) { return [...(song.assets ?? []), ...(song.stems ?? []), ...(song.autoStems ?? [])].reduce((sum, asset) => sum + (Number(asset.bytes) || 0), 0); }
 export function totalBytes(data) { return data.songs.reduce((sum, song) => sum + songBytes(song), 0); }
 export function findAsset(song, assetId) {
-  return (song.assets ?? []).find((item) => item.id === assetId) ?? (song.stems ?? []).find((item) => item.id === assetId) ?? null;
+  return (song.assets ?? []).find((item) => item.id === assetId) ?? (song.stems ?? []).find((item) => item.id === assetId) ?? (song.autoStems ?? []).find((item) => item.id === assetId) ?? null;
 }
