@@ -4,6 +4,7 @@ import { METER_OPTIONS } from "../lib/meters";
 import { formatPreciseTime } from './TimelineTables';
 import { mergeSevenEighths } from "../lib/meter-merge";
 import { suspectMeterRows } from "../lib/meter-suspects";
+import { lockMeter } from "../lib/meter-lock";
 
 export interface MeterRow {
   startSec: number;
@@ -70,6 +71,7 @@ export function TimelineEditor({
   onSeekTo,
 }: TimelineEditorProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmLock, setConfirmLock] = useState(false);
 
   const activeMeterIndex = findActiveRowIndex(meterRows, currentTime);
   const suspects = suspectMeterRows({ meterRows, tempoRows, firstDownbeatSec: firstDownbeatSec ?? meterRows[0]?.startSec ?? 0 }, durationSec ?? null);
@@ -196,6 +198,16 @@ export function TimelineEditor({
     emitTempoChange(updated);
   };
 
+  // --- 曲全体を4/4にまとめる（2段階確認。誤検出の拍子変更をまとめて消す） ---
+  const handleLockFourFour = () => {
+    if (!confirmLock) {
+      setConfirmLock(true);
+      return;
+    }
+    setConfirmLock(false);
+    onChange({ meterRows: lockMeter(meterRows, { numerator: 4, denominator: 4 }), tempoRows: tempoRows.map((row) => ({ ...row })) });
+  };
+
   // --- 自動推定に戻す（2段階確認） ---
   const handleResetToAuto = () => {
     if (!confirmReset) {
@@ -214,6 +226,9 @@ export function TimelineEditor({
       <div>
         <button type="button" onClick={handleResetToAuto}>
           {confirmReset ? 'もう一度押すと戻します' : '自動推定に戻す'}
+        </button>
+        <button type="button" onClick={handleLockFourFour} disabled={meterRows.length < 2}>
+          {confirmLock ? 'もう一度押すと全部4/4にします' : '全部4/4にする'}
         </button>
       </div>
 
