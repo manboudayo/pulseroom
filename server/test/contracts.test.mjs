@@ -93,3 +93,32 @@ test("separated-stem URLs: a new separation replaces the old one, uploads are ke
   // the user uploaded a part that used to be separated: the upload wins and is not dropped
   assert.deepEqual(replaceAutoStemUrls({ drums: "upload-drums" }, {}, ["drums"], ["drums"]), { drums: "upload-drums" });
 });
+
+
+test("synthetic analysis bars and click-grid bar heads stay aligned across rounded meter boundaries", async () => {
+  const { rhythm, durationSec } = await analyzeSynthetic({ sections: [
+    { meter: "4/4", bpm: 162.010069, bars: 6, eighthHats: true },
+    { meter: "7/8", bpm: 162.010069, bars: 2, eighthHats: true },
+    { meter: "4/4", bpm: 162.010069, bars: 6, eighthHats: true },
+  ] });
+  assert.ok(Array.isArray(rhythm.meterMap?.bars) && rhythm.meterMap.bars.length > 0,
+    "server analysis must expose its per-bar boundaries");
+
+  const { normalizeServerRhythm, createDemoAnalysis } = await loadClient("src/lib/rhythm.ts");
+  const { timelineFromAnalysis, activeTimeline, timelineBeats } = await loadClient("src/lib/timeline.ts");
+  const client = normalizeServerRhythm(rhythm, createDemoAnalysis(), durationSec);
+  const rows = timelineFromAnalysis(client);
+  const active = activeTimeline(null, rows);
+  const gridHeads = timelineBeats(active, durationSec, 48000)
+    .filter((beat) => beat.beatInBar === 0)
+    .map((beat) => beat.timeSec);
+  const analysisHeads = rhythm.meterMap.bars.map((bar) => bar.startSec);
+
+  assert.equal(gridHeads.length, analysisHeads.length,
+    "the click grid must not invent or omit analysis bars");
+  for (let index = 0; index < analysisHeads.length; index += 1) {
+    const differenceSec = Math.abs(gridHeads[index] - analysisHeads[index]);
+    assert.ok(differenceSec <= 1e-5,
+      `bar ${index + 1}: grid=${gridHeads[index]}s, analysis=${analysisHeads[index]}s, difference=${(differenceSec * 1000).toFixed(6)}ms`);
+  }
+});
