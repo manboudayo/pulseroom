@@ -1955,6 +1955,13 @@ textarea.lyrics-input {
   gap: 16px;
 }
 
+.suspect-badge {
+  color: #b45309;
+  font-weight: 600;
+  font-size: 0.85em;
+  cursor: help;
+}
+
 .timeline-table {
   width: 100%;
   border-collapse: collapse;
