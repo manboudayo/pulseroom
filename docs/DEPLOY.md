@@ -92,6 +92,7 @@
 | `PULSEROOM_YOUTUBE_TIMEOUT_MS` | 600000 | YouTube取得の制限時間 |
 | `PULSEROOM_YTDLP_PATH` / `PULSEROOM_FFPROBE_PATH` / `PULSEROOM_FFMPEG_PATH` | `yt-dlp` / `ffprobe` / `ffmpeg` | 各コマンドの場所（PATHにあれば不要） |
 | `PULSEROOM_REPEAT_WEIGHT` | 0.75 | 拍子の推定で、1小節前と同じ強さの並びが繰り返すことをどれだけ重く見るか（調整用） |
+| `PULSEROOM_TWO_BAR_WEIGHT` | 0.5 | 拍子の推定で、2小節ごとに繰り返すフレーズ（16個の8分）を、1小節ごとの繰り返しよりどれだけ軽く見るか（調整用。0で無効） |
 | `PULSEROOM_OFFBEAT_PENALTY` | 1.0 | 拍の裏から小節が始まることへの減点（調整用） |
 | `PULSEROOM_DEBUG_TEMPO` | なし | 何か入れると、拍の階層の判定を標準エラーに出す（調査用） |
 

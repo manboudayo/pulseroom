@@ -280,6 +280,21 @@ test("joinHalfBars joins 2/4 pairs only in a 4/4 song", async () => {
   assert.deepEqual(joinHalfBars(fiveFour).map((b) => b.length), [10, 10, 4, 4, 10]);
 });
 
+test("a phrase that repeats every two bars reads as 4/4 bars, not as a string of short bars (twoBarWeight)", () => {
+  // 16-eighth phrase: strong head, a weak mid-phrase head, a stronger off-bar accent at 9
+  const phrase = Array(16).fill(0.12);
+  Object.assign(phrase, { 0: 1, 4: 0.4, 8: 0.2, 9: 0.6, 12: 0.5 });
+  const pulses = Array.from({ length: 16 * 14 }, (_, i) => ({ timeSec: i * 0.185, accent: phrase[i % 16] }));
+  const lengths = (twoBarWeight) => estimateMeterMap(pulses, { pulseUnit: 8, repeatWeight: 0.75, twoBarWeight }).bars.map((b) => b.length);
+  assert.ok(lengths(0).slice(0, 12).every((l) => l === 4), "without the two-bar term the phrase is cut into 2/4 bars");
+  assert.ok(lengths(0.5).slice(0, 12).every((l) => l === 8), "with it the phrase is two 4/4 bars");
+  // plain one-bar repetition is unaffected
+  const plain = Array.from({ length: 8 * 20 }, (_, i) => ({ timeSec: i * 0.185, accent: [1, 0.1, 0.4, 0.1, 0.7, 0.1, 0.4, 0.1][i % 8] }));
+  const a = estimateMeterMap(plain, { pulseUnit: 8, repeatWeight: 0.75, twoBarWeight: 0 }).bars.map((b) => b.length);
+  const b = estimateMeterMap(plain, { pulseUnit: 8, repeatWeight: 0.75, twoBarWeight: 0.5 }).bars.map((x) => x.length);
+  assert.deepEqual(a, b);
+});
+
 test("offbeatPenalty keeps downbeats on the beat parity but allows a 7/8 pair", () => {
   // 4/4 bars (8 eighths) with one 7/8 pair in the middle; accents on every bar head
   const lengths = [8, 8, 8, 7, 7, 8, 8, 8];

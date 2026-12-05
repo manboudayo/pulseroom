@@ -77,12 +77,14 @@ function normalizeOptions(options) {
     );
   }
   const beatParity = source.beatParity === 0 || source.beatParity === 1 ? source.beatParity : null;
+  const twoBarWeight = isFiniteNumber(source.twoBarWeight) ? Math.max(0, source.twoBarWeight) : (Number.isFinite(DEFAULT_TWO_BAR_WEIGHT) ? DEFAULT_TWO_BAR_WEIGHT : 0.5);
   const offbeatPenalty = isFiniteNumber(source.offbeatPenalty) ? Math.max(0, source.offbeatPenalty) : 0;
   const repeatWeight = isFiniteNumber(source.repeatWeight) ? Math.max(0, source.repeatWeight) : 0;
   return {
     repeatWeight,
     beatParity,
     offbeatPenalty,
+    twoBarWeight,
     pulseUnit,
     allowedLengths,
     changePenalty,
@@ -145,9 +147,15 @@ function getBarPenalty(pulses, startIndex, length, options) {
     options.accentWeight * (headAccent - options.threshold) -
     (truncated ? 0 : (options.lengthPrior.get(length) ?? 0)) -
     options.accentWeight * 0.6 * Math.max(0, insideMax - options.threshold) +
-    (options.repeatWeight > 0 ? options.repeatWeight * periodSimilarity(pulses, startIndex, length) : 0)
+    (options.repeatWeight > 0 ? options.repeatWeight * Math.max(periodSimilarity(pulses, startIndex, length), options.twoBarWeight * periodSimilarity(pulses, startIndex, length * 2)) : 0)
   );
 }
+
+/**
+ * A phrase that repeats every two bars (e.g. a two-bar riff in 4/4) matches at 2×length, not at length.
+ * It counts a little less than a bar-by-bar repeat, so plain one-bar repetition still wins ties.
+ */
+const DEFAULT_TWO_BAR_WEIGHT = Number(process.env.PULSEROOM_TWO_BAR_WEIGHT ?? 0.5);
 
 /** Pulses compared when asking "does the music repeat every `length` pulses here?" */
 const REPEAT_WINDOW = 16;

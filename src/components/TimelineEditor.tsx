@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { METER_OPTIONS } from "../lib/meters";
 import { formatPreciseTime } from './TimelineTables';
+import { mergeSevenEighths } from "../lib/meter-merge";
 
 export interface MeterRow {
   startSec: number;
@@ -21,6 +22,9 @@ export interface TimelineEditorProps {
   autoMeterRows: MeterRow[];
   autoTempoRows: TempoRow[];
   currentTime: number;
+  /** 曲の長さ（最後の行の小節数を数えるのに使う）。分からなければ null */
+  durationSec?: number | null;
+  firstDownbeatSec?: number | null;
   onChange: (next: { meterRows: MeterRow[]; tempoRows: TempoRow[] }) => void;
   onSeekTo: (sec: number) => void;
 }
@@ -59,6 +63,8 @@ export function TimelineEditor({
   autoMeterRows,
   autoTempoRows,
   currentTime,
+  durationSec = null,
+  firstDownbeatSec = null,
   onChange,
   onSeekTo,
 }: TimelineEditorProps) {
@@ -230,6 +236,9 @@ export function TimelineEditor({
               const currentMeterValue = `${row.numerator}/${row.denominator}`;
               const hasOption = (METER_OPTIONS as readonly string[]).includes(currentMeterValue);
               const disableDelete = isProtectedFirstRow(row, index);
+              const merge = row.numerator === 7 && row.denominator === 8
+                ? mergeSevenEighths({ meterRows, tempoRows, firstDownbeatSec: firstDownbeatSec ?? meterRows[0]?.startSec ?? 0 }, index, durationSec)
+                : null;
 
               return (
                 <tr
@@ -265,6 +274,19 @@ export function TimelineEditor({
                     </select>
                   </td>
                   <td>
+                    {merge && (
+                      <button
+                        type="button"
+                        disabled={!merge.ok}
+                        title={merge.ok ? '7/8を2小節ずつ7/4にまとめます（クリックは4分音符ごとになり、間隔は約2倍）' : merge.reason}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (merge.ok) emitMeterChange(merge.meterRows);
+                        }}
+                      >
+                        7/4にまとめる
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={disableDelete}

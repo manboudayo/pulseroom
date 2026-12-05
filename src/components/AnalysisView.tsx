@@ -295,6 +295,8 @@ export function AnalysisView({
             autoMeterRows={autoTimeline.meterRows}
             autoTempoRows={autoTimeline.tempoRows}
             currentTime={currentTime}
+            durationSec={project.audioMeta?.main.durationSec ?? null}
+            firstDownbeatSec={timeline.firstDownbeatSec}
             onSeekTo={onSeekTo}
             onChange={(next) => {
               const isAuto = JSON.stringify(next.meterRows) === JSON.stringify(autoTimeline.meterRows) && JSON.stringify(next.tempoRows) === JSON.stringify(autoTimeline.tempoRows);
