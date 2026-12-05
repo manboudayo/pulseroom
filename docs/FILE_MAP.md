@@ -99,7 +99,7 @@
 | `components/DashboardView.tsx` | 画面: 曲ワークスペース（音源・資料のアップロード、YouTube取込、プレビュー） | `domain/app-state.ts` `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | `react` |
 | `components/LyricsView.tsx` | 画面: 歌詞・セクション・コード（タイミング編集、自動推定、コード候補の採用） | `domain/music.ts` `lib/chord-candidates.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | `react` |
 | `components/PracticeView.tsx` | 画面: 練習プレイヤー（歌詞・コード表示、クリック、テンポ追従、ループ、ステム音量） | `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` `lib/viewport.ts` | `App.tsx` | `react` |
-| `components/TimelineEditor.tsx` | 画面: 拍子・テンポのタイムテーブルを手で直す（区切りの追加・削除、拍子とBPMの変更） | `components/TimelineTables.tsx` `lib/meter-lock.ts` `lib/meter-merge.ts` `lib/meter-suspects.ts` `lib/meters.ts` `lib/tempo-lock.ts` | `components/AnalysisView.tsx` | `react` |
+| `components/TimelineEditor.tsx` | 画面: 拍子・テンポのタイムテーブルを手で直す（区切りの追加・削除、拍子とBPMの変更） | `components/TimelineTables.tsx` `lib/bar-edit.ts` `lib/meter-lock.ts` `lib/meter-merge.ts` `lib/meter-suspects.ts` `lib/meters.ts` `lib/tempo-lock.ts` | `components/AnalysisView.tsx` | `react` |
 | `components/TimelineTables.tsx` | 画面: 拍子タイムテーブルとテンポタイムテーブル（ms の小数点以下まで） | — | `components/TimelineEditor.tsx` | — |
 | `components/TopBar.tsx` | 画面: 上部バー（BPM・保存状態・ログアウト・タブ切り替え） | `domain/app-state.ts` `domain/music.ts` `lib/lyrics.ts` `lib/rhythm.ts` | `App.tsx` | — |
 
@@ -120,19 +120,20 @@
 |---|---|---|---|---|
 | `lib/api.ts` | サーバーAPIの呼び出し。画面からサーバーへの窓口はこのファイルだけ（署名付きファイルURLの取得を除く） | `domain/music.ts` | `App.tsx` `hooks/useApiSync.ts` `hooks/useAuth.ts` `hooks/useUploadQueue.ts` `lib/song-sync.ts` | — |
 | `lib/audio-context.ts` | アプリ全体で1つの AudioContext を共有する | — | `hooks/useMicrophoneMonitor.ts` `hooks/usePlayback.ts` | — |
+| `lib/bar-edit.ts` | 小節を1つずつ確認・直すための部品（小節の一覧を作る、分ける・つなぐ・3/4⇄6/8の読み替え、そして拍子の行に戻す）。拍の時刻は変えず、小節のまとめ方だけを変える | `lib/meters.ts` `lib/timeline-grid.ts` | `components/TimelineEditor.tsx` | — |
 | `lib/chord-candidates.ts` | 推定されたコード候補を、自分のコード一覧に採用する | `domain/music.ts` | `App.tsx` `components/LyricsView.tsx` | — |
 | `lib/click-scheduler.ts` | クリック予約の計算（先読み範囲・時計の補間・再生位置の平滑化・カウントインの計画） | — | `hooks/usePlayback.ts` | — |
 | `lib/lyrics.ts` | 歌詞の取り込み・セクションの作成・各種ラベル（日本語表示名） | `domain/music.ts` `lib/rhythm.ts` | `App.tsx` `components/AnalysisView.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` | — |
 | `lib/meter-lock.ts` | 拍子の行を「曲全体で1つの拍子」にまとめる（誤検出の拍子変更をまとめて消す一括の手直し。テンポの行は触らない） | `lib/timeline-grid.ts` | `components/TimelineEditor.tsx` | — |
 | `lib/meter-merge.ts` | 手動タイムテーブルで、連続する7/8の行を2小節ずつ7/4にまとめる（行の分割位置と、まとめられない理由を計算する） | `lib/timeline-grid.ts` `lib/timeline.ts` | `components/TimelineEditor.tsx` | — |
 | `lib/meter-suspects.ts` | 拍子タイムテーブルで「自動推定が怪しいかもしれない行」に印をつける（見直す場所の目安。正誤の判定ではない） | `lib/timeline.ts` | `components/TimelineEditor.tsx` | — |
-| `lib/meters.ts` | 選べる拍子の一覧（画面側）。サーバーの server/contracts.mjs の ALLOWED_METERS と同じ内容（一致はテストで保証） | — | `components/TimelineEditor.tsx` | — |
+| `lib/meters.ts` | 選べる拍子の一覧（画面側）。サーバーの server/contracts.mjs の ALLOWED_METERS と同じ内容（一致はテストで保証） | — | `components/TimelineEditor.tsx` `lib/bar-edit.ts` | — |
 | `lib/practice-cursor.ts` | 今の時刻で鳴っている歌詞・コードと、次の歌詞・コードを求める | — | `App.tsx` | — |
 | `lib/rhythm.ts` | リズム結果の変換（サーバー形式 → 画面形式）、手動補正の適用、拍グリッドの作成 | `domain/music.ts` `lib/timing-windows.ts` | `App.tsx` `components/AnalysisView.tsx` `components/DashboardView.tsx` `components/LyricsView.tsx` `components/PracticeView.tsx` `components/TopBar.tsx` `lib/lyrics.ts` `lib/song-sync.ts` | — |
 | `lib/song-sync.ts` | サーバーから来た曲・ジョブの内容を、画面の曲データに反映する（純粋関数） | `domain/music.ts` `lib/api.ts` `lib/rhythm.ts` | `hooks/useApiSync.ts` | — |
 | `lib/stem-sync.ts` | ステム音源を本体の再生位置に合わせ続けるための補正量を決める（純粋関数） | — | `hooks/usePlayback.ts` | — |
 | `lib/tempo-lock.ts` | テンポの行を「曲全体で一定のBPM」にまとめる（キメや揺れに引っ張られた細かいテンポ変化を、まとめて消す手直し。拍子の行は触らない） | `lib/timeline-grid.ts` | `components/TimelineEditor.tsx` | — |
-| `lib/timeline-grid.ts` | 拍子・テンポのタイムテーブルから、クリックを鳴らす拍の列を作る | — | `lib/meter-lock.ts` `lib/meter-merge.ts` `lib/tempo-lock.ts` `lib/timeline.ts` | — |
+| `lib/timeline-grid.ts` | 拍子・テンポのタイムテーブルから、クリックを鳴らす拍の列を作る | — | `lib/bar-edit.ts` `lib/meter-lock.ts` `lib/meter-merge.ts` `lib/tempo-lock.ts` `lib/timeline.ts` | — |
 | `lib/timeline.ts` | 自動推定の拍子・テンポ表と、手で直した表のどちらを使うかを決め、クリック用の拍（BeatMarker）に変える | `domain/music.ts` `lib/timeline-grid.ts` | `App.tsx` `components/AnalysisView.tsx` `lib/meter-merge.ts` `lib/meter-suspects.ts` | — |
 | `lib/timing-windows.ts` | 10秒窓の厳格判定（server/beat-timing.mjs と同じ処理。一致はテストで保証） | — | `lib/rhythm.ts` | — |
 | `lib/viewport.ts` | 縦表示・横表示の判定と切り替え | — | `App.tsx` `components/PracticeView.tsx` | `react` |

@@ -1,11 +1,12 @@
 // [役割] 画面: 拍子・テンポのタイムテーブルを手で直す（区切りの追加・削除、拍子とBPMの変更）
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { METER_OPTIONS } from "../lib/meters";
 import { formatPreciseTime } from './TimelineTables';
 import { mergeSevenEighths } from "../lib/meter-merge";
 import { suspectMeterRows } from "../lib/meter-suspects";
 import { lockMeter } from "../lib/meter-lock";
 import { lockTempo } from "../lib/tempo-lock";
+import { barsFromGrid, meterRowsFromBars, mergeBars, splitBar, swapUnit, unitTwin, type BarInfo } from "../lib/bar-edit";
 
 export interface MeterRow {
   startSec: number;
@@ -74,6 +75,26 @@ export function TimelineEditor({
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmLock, setConfirmLock] = useState(false);
   const [confirmLockTempo, setConfirmLockTempo] = useState(false);
+
+  const [onlyOdd, setOnlyOdd] = useState(false);
+  const [splitAt, setSplitAt] = useState<Record<number, number>>({});
+  const bars = useMemo(
+    () => barsFromGrid(meterRows, tempoRows, firstDownbeatSec ?? meterRows[0]?.startSec ?? 0, durationSec ?? 0),
+    [meterRows, tempoRows, firstDownbeatSec, durationSec],
+  );
+  const applyBars = (next: BarInfo[]) => onChange({ meterRows: meterRowsFromBars(next), tempoRows: tempoRows.map((row) => ({ ...row })) });
+  const activeBarIndex = (() => {
+    let found = -1;
+    bars.forEach((b, i) => { if (b.startSec <= currentTime + 1e-6) found = i; });
+    return found;
+  })();
+  const commonMeter = (() => {
+    const count = new Map<string, number>();
+    bars.forEach((b) => count.set(`${b.numerator}/${b.denominator}`, (count.get(`${b.numerator}/${b.denominator}`) ?? 0) + 1));
+    let best = ''; let n = 0;
+    count.forEach((v, k) => { if (v > n) { n = v; best = k; } });
+    return best;
+  })();
 
   const activeMeterIndex = findActiveRowIndex(meterRows, currentTime);
   const suspects = suspectMeterRows({ meterRows, tempoRows, firstDownbeatSec: firstDownbeatSec ?? meterRows[0]?.startSec ?? 0 }, durationSec ?? null);
@@ -329,6 +350,65 @@ export function TimelineEditor({
                     >
                       この行を削除
                     </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>小節ごとの確認（拍の位置はそのまま、小節の区切りだけ直せます）</h2>
+        <label>
+          <input type="checkbox" checked={onlyOdd} onChange={(e) => setOnlyOdd(e.target.checked)} />
+          いつもと違う拍子の小節だけ見る（いつもは {commonMeter || '-'}）
+        </label>
+        <table className="timeline-table">
+          <thead>
+            <tr>
+              <th>小節</th>
+              <th>開始</th>
+              <th>拍子</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bars.map((bar, i) => {
+              const label = `${bar.numerator}/${bar.denominator}`;
+              const odd = label !== commonMeter;
+              if (onlyOdd && !odd && i !== activeBarIndex) return null;
+              const splitK = Math.min(bar.numerator - 1, Math.max(1, splitAt[i] ?? Math.floor(bar.numerator / 2)));
+              return (
+                <tr key={i} className={i === activeBarIndex ? 'active' : undefined}>
+                  <td>{i + 1}</td>
+                  <td>
+                    <button type="button" onClick={() => onSeekTo(bar.startSec)}>{formatPreciseTime(bar.startSec)}</button>
+                  </td>
+                  <td>
+                    {label}
+                    {odd && <span className="suspect-badge"> 違う</span>}
+                    {bar.beatTimes.length < bar.numerator && <span> （曲の終わりで途切れ）</span>}
+                  </td>
+                  <td>
+                    {bar.numerator > 1 && (
+                      <>
+                        <select value={splitK} onChange={(e) => setSplitAt((old) => ({ ...old, [i]: Number(e.target.value) }))}>
+                          {Array.from({ length: bar.numerator - 1 }, (_, k) => k + 1).map((k) => (
+                            <option key={k} value={k}>{k}拍で</option>
+                          ))}
+                        </select>
+                        <button type="button" onClick={() => applyBars(splitBar(bars, i, splitK))}>分ける</button>
+                      </>
+                    )}
+                    {i + 1 < bars.length && bars[i + 1]!.denominator === bar.denominator && (
+                      <button type="button" onClick={() => applyBars(mergeBars(bars, i))}>次とつなぐ</button>
+                    )}
+                    {unitTwin(bar.numerator, bar.denominator) && (
+                      <button type="button" onClick={() => applyBars(swapUnit(bars, i))}>
+                        {`${unitTwin(bar.numerator, bar.denominator)!.numerator}/${unitTwin(bar.numerator, bar.denominator)!.denominator}で読む`}
+                      </button>
+                    )}
                   </td>
                 </tr>
               );
