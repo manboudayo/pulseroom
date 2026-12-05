@@ -25,7 +25,8 @@
 - [x] サブms精度の拍合わせ・ノリ（前のり/後のり）の分離・10秒窓の厳格判定（95%≤2ms・最大≤5ms）
 - [x] コード候補の自動推定（解析ジョブ → 歌詞・セクションタブで採用）
 - [ ] 実曲での精度確認（公開後）。確定リズム判定は引き続き「要確認」で返す
-- [ ] 徐々にテンポが変わる曲（アッチェレランド等）・拍子の途中変更への対応
+- [x] 拍子の途中変更とテンポ変化のタイムテーブル（`server/meter-analysis.mjs`）。手で直せる
+- [ ] 実曲で残る余計な拍子変化の整理（24時 2:06〜2:21、青い春の3/4・6/8）と、7/8の連続を7/4で表すかどうかの決定（PR #24）
 
 ## Import / stem
 
@@ -33,7 +34,7 @@
 - [x] ステムの再生・個別ミュート・音量・`playbackRate` 同期を実装する
 - [x] YouTube単一動画URL検証・yt-dlp音声取得・private storage保存・解析入力接続を実装する（`server/youtube.mjs`, `POST /api/songs/:id/youtube`）
 - [ ] 公開コンテナでのYouTube実取得スモークテスト・レート監視・永続ストレージ移行を完了する
-- [ ] 非同期ステム分離ワーカー（Demucs / Spleeter等のAI自動分離）を接続する
+- [x] 自動ステム分離（Demucs）を解析ジョブに接続し、練習画面で再生する（`server/stem-separation.mjs`, `server/auto-stems.mjs`）。公開後の実機確認は未
 
 ## Lyrics / materials / responsive UX
 
