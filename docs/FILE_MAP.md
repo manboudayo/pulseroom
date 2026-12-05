@@ -50,6 +50,7 @@
 | `contracts.mjs` | つなぎ目の約束（データの形）を確かめる関数。サーバーが保存する song.rhythm・拍子表・テンポ表・自動ステムの形をここで1か所に決める | — | `routes/songs.mjs` `worker.mjs` | — |
 | `meter-analysis.mjs` | 拍子タイムテーブルとテンポタイムテーブルを作る（8分音符の拍の列 → 小節の頭らしさ → 拍子の推定） | `beat-features.mjs` `beat-timing.mjs` `meter-map.mjs` `pulse-tracker.mjs` `stats.mjs` | `worker.mjs` | — |
 | `meter-map.mjs` | パルス列とアクセントから小節の区切りと拍子の時間表を推定する | — | `meter-analysis.mjs` | — |
+| `pcm-bands.mjs` | デコード済みのPCMから、帯域フィルタと10ms/0.5msのエネルギー列を作る（ffmpegなし。ブラウザでもNodeでも同じ結果） | — | — | — |
 | `pulse-tracker.mjs` | テンポが徐々に変わっても拍（パルス）を追いかけて、1つずつの時刻とBPMを出す | — | `meter-analysis.mjs` | — |
 | `rhythm-analysis.mjs` | リズム解析の本体（オンセット検出 → テンポ候補 → 拍グリッド → 10秒検証 → テンポ追従の拍） | `beat-timing.mjs` `stats.mjs` `tempo-map.mjs` `tempo-octave.mjs` `variable-beat-grid.mjs` | `worker.mjs` | — |
 | `stats.mjs` | 中央値・パーセンタイルなど、解析で共通に使う統計の小道具 | — | `beat-features.mjs` `beat-timing.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
