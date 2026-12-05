@@ -155,7 +155,12 @@ function getBarPenalty(pulses, startIndex, length, options) {
  * A phrase that repeats every two bars (e.g. a two-bar riff in 4/4) matches at 2×length, not at length.
  * It counts a little less than a bar-by-bar repeat, so plain one-bar repetition still wins ties.
  */
-const DEFAULT_TWO_BAR_WEIGHT = Number(process.env.PULSEROOM_TWO_BAR_WEIGHT ?? 0.5);
+const DEFAULT_TWO_BAR_WEIGHT = (() => {
+  // `process` does not exist in a browser Web Worker: there the default applies.
+  const raw = typeof process !== "undefined" && process.env ? process.env.PULSEROOM_TWO_BAR_WEIGHT : undefined;
+  const value = Number(raw);
+  return raw !== undefined && raw !== "" && Number.isFinite(value) ? value : 0.5;
+})();
 
 /** Pulses compared when asking "does the music repeat every `length` pulses here?" */
 const REPEAT_WINDOW = 16;

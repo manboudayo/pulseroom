@@ -42,12 +42,12 @@
 |---|---|---|---|---|
 | `analysis-inputs.mjs` | 解析に使う音源（メイン＋確認済みステム）の選び方と、入力が変わったかの判定 | — | `routes/assets.mjs` `routes/jobs.mjs` `routes/songs.mjs` `worker.mjs` | — |
 | `analysis-worker-entry.mjs` | Web Worker から analyzeAudioPcm を呼ぶ窓口（メッセージの受け取り・進み具合と結果の返送・取り消し・異常の通知） | `analyze-pcm.mjs` | — | — |
-| `analyze-pcm.mjs` | デコード済みの音（PCM）から、リズム・拍子・テンポの解析結果を作る入口（Node でもブラウザの Web Worker でも同じ結果） | `chord-candidates.mjs` `meter-analysis.mjs` `pcm-bands.mjs` `rhythm-analysis.mjs` | `analysis-worker-entry.mjs` | — |
+| `analyze-pcm.mjs` | デコード済みの音（PCM）から、リズム・拍子・テンポの解析結果を作る入口（Node でもブラウザの Web Worker でも同じ結果） | `meter-analysis.mjs` `pcm-bands.mjs` `rhythm-analysis.mjs` | `analysis-worker-entry.mjs` | — |
 | `audio-envelope.mjs` | ffmpeg で音源をデコードし、10msごとのエネルギー列と0.5msごとの細かいエネルギー列を作る | — | `worker.mjs` | `node:child_process` |
 | `auto-stems.mjs` | 自動ステム分離のつなぎ役：分離 → 解析用の音源に変える → 練習用にAACで保存。worker.mjs から runAutoStems を1回呼ぶだけ | `stem-separation.mjs` | `worker.mjs` | `node:child_process` `node:crypto` `node:fs` `node:path` |
 | `beat-features.mjs` | 各パルス（8分音符など）が「小節の頭らしいか」を音から数値にする（低音の立ち上がり・和音の変化・全体の立ち上がり） | `chord-estimation.mjs` `stats.mjs` | `meter-analysis.mjs` | — |
 | `beat-timing.mjs` | サブms精度の拍合わせ（オンセット補正・ロバスト回帰・ノリの分離・厳格判定・テンポ変化の当てはめ） | `stats.mjs` | `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
-| `chord-candidates.mjs` | 解析ジョブ用：メイン音源をデコードしてコード候補（未確定）を作る | `chord-estimation.mjs` | `analyze-pcm.mjs` `worker.mjs` | `node:child_process` |
+| `chord-candidates.mjs` | 解析ジョブ用：メイン音源をデコードしてコード候補（未確定）を作る | `chord-estimation.mjs` | `worker.mjs` | `node:child_process` |
 | `chord-estimation.mjs` | 音からコードを推定する計算（クロマ → 24種のテンプレート → Viterbi で平滑化） | — | `beat-features.mjs` `chord-candidates.mjs` `tools/chord-eval.mjs` | — |
 | `contracts.mjs` | つなぎ目の約束（データの形）を確かめる関数。サーバーが保存する song.rhythm・拍子表・テンポ表・自動ステムの形をここで1か所に決める | — | `routes/songs.mjs` `worker.mjs` | — |
 | `meter-analysis.mjs` | 拍子タイムテーブルとテンポタイムテーブルを作る（8分音符の拍の列 → 小節の頭らしさ → 拍子の推定） | `beat-features.mjs` `beat-timing.mjs` `meter-map.mjs` `pulse-tracker.mjs` `stats.mjs` | `analyze-pcm.mjs` `worker.mjs` | — |
