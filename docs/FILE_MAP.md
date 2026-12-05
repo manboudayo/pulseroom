@@ -127,3 +127,7 @@
 | `lib/timeline.ts` | 自動推定の拍子・テンポ表と、手で直した表のどちらを使うかを決め、クリック用の拍（BeatMarker）に変える | `domain/music.ts` `lib/timeline-grid.ts` | `App.tsx` `components/AnalysisView.tsx` | — |
 | `lib/timing-windows.ts` | 10秒窓の厳格判定（server/beat-timing.mjs と同じ処理。一致はテストで保証） | — | `lib/rhythm.ts` | — |
 | `lib/viewport.ts` | 縦表示・横表示の判定と切り替え | — | `App.tsx` `components/PracticeView.tsx` | `react` |
+
+## 未分類
+
+- `pcm-bands.mjs` デコード済みのPCMから、帯域フィルタと10ms/0.5msのエネルギー列を作る（ffmpegなし。ブラウザでもNodeでも同じ結果）
