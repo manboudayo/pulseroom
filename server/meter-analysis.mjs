@@ -165,6 +165,41 @@ export function joinHalfBars(bars) {
   return out;
 }
 
+
+/**
+ * Bar meters. 6- and 12-eighth bars (3/4 vs 6/8, 6/4 vs 12/8) have the same length, so the label is voted
+ * over each whole run of such bars instead of bar by bar (a per-bar vote flips back and forth and shows
+ * up as fake meter changes). Short trailing stragglers after a long steady section (the fade or ring-out at
+ * the end of a song) take the meter of that section.
+ */
+export function labelBars(rawBars, accents, durationSec) {
+  const onsetAt = (b, p) => accents[b.startIndex + p]?.onset ?? 0;
+  const labels = rawBars.map((b) => barMeter(b.length, (p) => onsetAt(b, p)));
+  for (let i = 0; i < rawBars.length; ) {
+    const L = rawBars[i].length;
+    let j = i;
+    while (j < rawBars.length && rawBars[j].length === L) j += 1;
+    if (L === 6 || L === 12) {
+      let eighths = 0;
+      for (let k = i; k < j; k += 1) eighths += labels[k].denominator === 8 ? 1 : -1;
+      const label = eighths > 0 ? { numerator: L, denominator: 8 } : { numerator: L / 2, denominator: 4 };
+      for (let k = i; k < j; k += 1) labels[k] = label;
+    }
+    i = j;
+  }
+  // trailing stragglers: at most 2 bars at the end, different from a section of 8+ bars before them
+  const n = labels.length;
+  const key = (l) => `${l.numerator}/${l.denominator}`;
+  for (let tail = 1; tail <= 2 && n - tail > 8; tail += 1) {
+    const head = labels[n - tail - 1];
+    let run = 0;
+    for (let k = n - tail - 1; k >= 0 && key(labels[k]) === key(head); k -= 1) run += 1;
+    const tailDiffers = labels.slice(n - tail).some((l) => key(l) !== key(head));
+    if (run >= 8 && tailDiffers) for (let k = n - tail; k < n; k += 1) labels[k] = head;
+  }
+  return rawBars.map((b, i) => ({ startSec: round6(b.startSec), endSec: round6(Math.min(b.endSec, durationSec)), pulses: b.length, numerator: labels[i].numerator, denominator: labels[i].denominator }));
+}
+
 /**
  * pcm: mono Float32Array; rhythm: song.rhythm from analyzeRhythmSources.
  * Returns { meterMap, tempoTimeline } (both candidates for review) or null.
@@ -186,10 +221,7 @@ export function analyzeMeterAndTempo(pcm, sampleRate, rhythm, durationSec) {
   const firstPass = estimateMeterMap(accentPulses, { pulseUnit: 8 });
   const meter = estimateMeterMap(accentPulses, { pulseUnit: 8, beatParity: downbeatParity(firstPass.bars), offbeatPenalty: OFFBEAT_PENALTY, repeatWeight: REPEAT_WEIGHT });
   meter.bars = joinHalfBars(meter.bars);
-  const bars = meter.bars.map((b) => {
-    const { numerator, denominator } = barMeter(b.length, (p) => accents[b.startIndex + p]?.onset ?? 0);
-    return { startSec: round6(b.startSec), endSec: round6(Math.min(b.endSec, durationSec)), pulses: b.length, numerator, denominator };
-  });
+  const bars = labelBars(meter.bars, accents, durationSec);
   return {
     meterMap: {
       status: "candidate",

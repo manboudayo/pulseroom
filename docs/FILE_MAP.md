@@ -42,7 +42,7 @@
 |---|---|---|---|---|
 | `analysis-inputs.mjs` | 解析に使う音源（メイン＋確認済みステム）の選び方と、入力が変わったかの判定 | — | `routes/assets.mjs` `routes/jobs.mjs` `routes/songs.mjs` `worker.mjs` | — |
 | `analysis-worker-entry.mjs` | Web Worker から analyzeAudioPcm を呼ぶ窓口（メッセージの受け取り・進み具合と結果の返送・取り消し・異常の通知） | `analyze-pcm.mjs` | — | — |
-| `analyze-pcm.mjs` | デコード済みの音（PCM）から、リズム・拍子・テンポの解析結果を作る入口（Node でもブラウザの Web Worker でも同じ結果） | `meter-analysis.mjs` `pcm-bands.mjs` `rhythm-analysis.mjs` | `analysis-worker-entry.mjs` | — |
+| `analyze-pcm.mjs` | デコード済みの音（PCM）から、リズム・拍子・テンポの解析結果を作る入口（Node でもブラウザの Web Worker でも同じ結果） | `meter-analysis.mjs` `pcm-bands.mjs` `rhythm-analysis.mjs` | `scripts/eval-synth.mjs` `analysis-worker-entry.mjs` | — |
 | `audio-envelope.mjs` | ffmpeg で音源をデコードし、10msごとのエネルギー列と0.5msごとの細かいエネルギー列を作る | — | `worker.mjs` | `node:child_process` |
 | `auto-stems.mjs` | 自動ステム分離のつなぎ役：分離 → 解析用の音源に変える → 練習用にAACで保存。worker.mjs から runAutoStems を1回呼ぶだけ | `stem-separation.mjs` | `worker.mjs` | `node:child_process` `node:crypto` `node:fs` `node:path` |
 | `beat-features.mjs` | 各パルス（8分音符など）が「小節の頭らしいか」を音から数値にする（低音の立ち上がり・和音の変化・全体の立ち上がり） | `chord-estimation.mjs` `stats.mjs` | `meter-analysis.mjs` | — |
@@ -73,7 +73,9 @@
 
 | ファイル | 役割 | 使う | 使われる | 外部 |
 |---|---|---|---|---|
+| `scripts/eval-synth.mjs` | 合成曲の一式を解析にかけ、拍子の余計な変更・BPM・小節の頭の合い方を一覧にする（精度を見直すときの物差し） | `scripts/synth-song.mjs` `analyze-pcm.mjs` | — | — |
 | `scripts/file-map.mjs` | docs/FILE_MAP.md（ファイル対応表）を作る。各ファイル1行目の「// [役割]」と import 文から自動生成する | — | — | `node:fs` `node:path` `node:url` |
+| `scripts/synth-song.mjs` | 解析の確認用に、本物の曲に近い合成曲（ドラム・ベース・コード・歌のような音・演奏のゆらぎ）を作る（開発用の道具。音源は保存しない） | — | `scripts/eval-synth.mjs` | — |
 | `tools/chord-eval.mjs` | 開発用コマンド：コード推定の正解率を測る（node server/tools/chord-eval.mjs 音源 正解.json） | `chord-estimation.mjs` | — | `node:child_process` `node:fs` `node:path` `node:url` |
 | `tools/synth-song.mjs` | 開発用：拍子とテンポの正解が分かっている合成曲（音声＋正解の時間表）を作る | — | — | `node:fs` `node:path` `node:url` |
 
