@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { METER_OPTIONS } from "../lib/meters";
 import { formatPreciseTime } from './TimelineTables';
 import { mergeSevenEighths } from "../lib/meter-merge";
+import { suspectMeterRows } from "../lib/meter-suspects";
 
 export interface MeterRow {
   startSec: number;
@@ -71,6 +72,7 @@ export function TimelineEditor({
   const [confirmReset, setConfirmReset] = useState(false);
 
   const activeMeterIndex = findActiveRowIndex(meterRows, currentTime);
+  const suspects = suspectMeterRows({ meterRows, tempoRows, firstDownbeatSec: firstDownbeatSec ?? meterRows[0]?.startSec ?? 0 }, durationSec ?? null);
   const activeTempoIndex = findActiveRowIndex(tempoRows, currentTime);
 
   const emitMeterChange = (nextMeterRows: MeterRow[]) => {
@@ -233,6 +235,7 @@ export function TimelineEditor({
           </thead>
           <tbody>
             {meterRows.map((row, index) => {
+              const suspect = suspects.get(index);
               const currentMeterValue = `${row.numerator}/${row.denominator}`;
               const hasOption = (METER_OPTIONS as readonly string[]).includes(currentMeterValue);
               const disableDelete = isProtectedFirstRow(row, index);
@@ -247,7 +250,7 @@ export function TimelineEditor({
                   onClick={() => onSeekTo(row.startSec)}
                 >
                   <td>
-                    <div>{formatPreciseTime(row.startSec)}</div>
+                    <div>{formatPreciseTime(row.startSec)}{suspect && <span className="suspect-badge" title={suspect}> 要確認</span>}</div>
                     <input
                       type="number"
                       step="0.000001"
