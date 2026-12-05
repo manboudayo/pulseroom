@@ -2,10 +2,11 @@
 import { analysisSourcesFromPcm, resamplePcm } from "./pcm-bands.mjs";
 import { analyzeRhythmSources } from "./rhythm-analysis.mjs";
 import { analyzeMeterAndTempo } from "./meter-analysis.mjs";
-import { CHORD_SAMPLE_RATE } from "./chord-candidates.mjs";
 
 /** The sample rate the analysis was tuned on; the browser must decode to this rate. */
 export const ANALYSIS_SAMPLE_RATE = 48_000;
+/** The low rate the meter/tempo step works at (= CHORD_SAMPLE_RATE in chord-candidates.mjs; a test keeps them equal). chord-candidates.mjs is not imported here: it pulls in Node-only modules. */
+export const LOW_SAMPLE_RATE = 11_025;
 export const MAX_ANALYSIS_SECONDS = 15 * 60;
 
 export class AnalysisCancelled extends Error {
@@ -43,10 +44,10 @@ export function analyzeAudioPcm(pcm, sampleRate, options = {}) {
   step("rhythm", 40);
   const rhythm = analyzeRhythmSources(sources, durationSec, { sampleRate });
   step("resample", 70);
-  const low = resamplePcm(pcm, sampleRate, CHORD_SAMPLE_RATE);
+  const low = resamplePcm(pcm, sampleRate, LOW_SAMPLE_RATE);
   step("meter", 80);
   try {
-    const timetables = analyzeMeterAndTempo(low, CHORD_SAMPLE_RATE, rhythm, durationSec);
+    const timetables = analyzeMeterAndTempo(low, LOW_SAMPLE_RATE, rhythm, durationSec);
     if (timetables) {
       rhythm.meterMap = timetables.meterMap;
       rhythm.tempoTimeline = timetables.tempoTimeline;

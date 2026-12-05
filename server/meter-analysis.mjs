@@ -125,8 +125,10 @@ export function meterSegments(bars) {
 
 /** A tuning knob from the environment; a missing or non-numeric value falls back (a NaN here would silently break the meter search). */
 function numberEnv(name, fallback) {
-  const value = Number(process.env[name]);
-  return process.env[name] !== undefined && process.env[name] !== "" && Number.isFinite(value) ? value : fallback;
+  // `process` does not exist in a browser Web Worker: there the defaults apply.
+  const raw = typeof process !== "undefined" && process.env ? process.env[name] : undefined;
+  const value = Number(raw);
+  return raw !== undefined && raw !== "" && Number.isFinite(value) ? value : fallback;
 }
 
 const OFFBEAT_PENALTY = numberEnv("PULSEROOM_OFFBEAT_PENALTY", 1.0);

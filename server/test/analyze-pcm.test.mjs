@@ -51,3 +51,29 @@ test("the worker handler reports progress and a result, an error, and a cancel",
   handle({ type: "analyze", id: 3, pcm: drumLoop(2), sampleRate: RATE });
   assert.equal(sent.at(-1).type, "cancelled");
 });
+
+test("the analysis entry runs in a browser Worker: no Node-only imports, and every `process` use is guarded", async () => {
+  const { readFileSync, existsSync } = await import("node:fs");
+  const { dirname, join, resolve } = await import("node:path");
+  const { LOW_SAMPLE_RATE } = await import("../analyze-pcm.mjs");
+  const { CHORD_SAMPLE_RATE } = await import("../chord-candidates.mjs");
+  assert.equal(LOW_SAMPLE_RATE, CHORD_SAMPLE_RATE);
+  const seen = new Set();
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const text = readFileSync(file, "utf8");
+    assert.ok(!/from\s+["']node:|require\(|import\(\s*["']node:/.test(text), `${file} imports a Node-only module`);
+    assert.ok(!/\bBuffer\b/.test(text), `${file} uses Buffer`);
+    for (const m of text.matchAll(/\bprocess\./g)) {
+      const around = text.slice(Math.max(0, m.index - 120), m.index);
+      assert.ok(/typeof process !== "undefined"/.test(around), `${file}: unguarded process use near "${text.slice(m.index, m.index + 30)}"`);
+    }
+    for (const m of text.matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g)) {
+      const next = join(dirname(file), m[1]);
+      if (existsSync(next)) visit(next);
+    }
+  };
+  visit(resolve(import.meta.dirname, "../analysis-worker-entry.mjs"));
+  assert.ok(seen.size >= 10);
+});

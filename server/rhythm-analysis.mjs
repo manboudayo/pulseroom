@@ -336,7 +336,7 @@ export function chooseBeatLevel(candidates, consensusOnsets) {
     return { c, score: f * prior, precision, recall, half: agreement.half, third: agreement.third, dominated: dominated(c.bpm) };
   });
   const kept = scored.filter((x) => !x.dominated);
-  if (process.env.PULSEROOM_DEBUG_TEMPO) for (const x of scored) console.error("beat level", [Math.round(x.c.bpm * 100) / 100, +x.precision.toFixed(3), +x.recall.toFixed(3), "half", +x.half.toFixed(3), "third", +x.third.toFixed(3), +x.score.toFixed(3), x.dominated ? "DOMINATED" : ""].join(" "));
+  if (typeof process !== "undefined" && process.env?.PULSEROOM_DEBUG_TEMPO) for (const x of scored) console.error("beat level", [Math.round(x.c.bpm * 100) / 100, +x.precision.toFixed(3), +x.recall.toFixed(3), "half", +x.half.toFixed(3), "third", +x.third.toFixed(3), +x.score.toFixed(3), x.dominated ? "DOMINATED" : ""].join(" "));
   const best = (kept.length ? kept : scored).reduce((top, x) => (x.score > top.score ? x : top), { c: candidates[0], score: -1 }).c;
   return octaveCheck(best, contrast, dominated);
 }
