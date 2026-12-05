@@ -71,6 +71,30 @@
 - 失敗しても解析自体は成功し、「自動ステム分離に失敗しました（理由）」という警告が出るだけです
 - ライセンス：Demucs のコードは MIT です。モデルの重みは非商用とする情報がありますが、PulseRoom は仲間内だけで使い商用利用しないので問題ありません
 
+## 7. 環境変数の一覧
+
+必須のもの（1〜2章）以外は、決めなければ既定値で動きます。コードに出てくる変数は、すべてここに載せています（`server/test/file-map.test.mjs` が確認します）。
+
+| 変数 | 既定 | 意味 |
+|---|---|---|
+| `PULSEROOM_ALLOWED_EMAILS` | なし | ログインを許す人のメール（カンマ区切り）。`PULSEROOM_LOGIN_CODES` のメールも自動で許可されます |
+| `PULSEROOM_ALLOWED_ORIGINS` | なし | 画面とAPIが別のURLのときの、画面側のURL。同一URLなら `PULSEROOM_SAME_ORIGIN=1` |
+| `PULSEROOM_PUBLIC_API_URL` | なし | 外から見たAPIのURL（署名付きURLを作るときに使う） |
+| `PULSEROOM_API_HOST` / `PULSEROOM_API_PORT` | ログイン有効なら `0.0.0.0`、無効なら `127.0.0.1` ／ `8787` | 待ち受け先（`PORT` があればそちらを優先） |
+| `PULSEROOM_DATA_FILE` | `server/data/pulseroom.json` | データベースがないときの保存先 |
+| `PULSEROOM_DEV_LOGIN_CODE` | なし | 全員共通のコード（12文字以上）。個別コードがあれば不要 |
+| `PULSEROOM_MAX_UPLOAD_BYTES` | 250MB | 1ファイルの上限 |
+| `PULSEROOM_MAX_SONG_BYTES` | 1GB | 1曲の合計上限 |
+| `PULSEROOM_MAX_TOTAL_BYTES` | 10GB | 全体の上限 |
+| `PULSEROOM_SESSION_TTL_DAYS` | 30 | ログインの有効日数（期間内に1回でも使えば、コードの入力し直しは不要） |
+| `PULSEROOM_SIGNED_URL_TTL_SEC` | 3600 | 再生用URLの有効秒数 |
+| `PULSEROOM_JOB_MAX_ATTEMPTS` | 3 | 解析ジョブを自動で試す回数 |
+| `PULSEROOM_YOUTUBE_TIMEOUT_MS` | 600000 | YouTube取得の制限時間 |
+| `PULSEROOM_YTDLP_PATH` / `PULSEROOM_FFPROBE_PATH` / `PULSEROOM_FFMPEG_PATH` | `yt-dlp` / `ffprobe` / `ffmpeg` | 各コマンドの場所（PATHにあれば不要） |
+| `PULSEROOM_REPEAT_WEIGHT` | 0.75 | 拍子の推定で、1小節前と同じ強さの並びが繰り返すことをどれだけ重く見るか（調整用） |
+| `PULSEROOM_OFFBEAT_PENALTY` | 1.0 | 拍の裏から小節が始まることへの減点（調整用） |
+| `PULSEROOM_DEBUG_TEMPO` | なし | 何か入れると、拍の階層の判定を標準エラーに出す（調査用） |
+
 ## 注意
 
 - Docker 内の JSON ファイルとローカルディスクは、再起動で消えます。`DATABASE_URL` と `MANUS_API_URL` / `MANUS_API_KEY` が揃っていない環境では、データが残る前提にしないでください。

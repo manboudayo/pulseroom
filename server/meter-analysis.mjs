@@ -123,9 +123,15 @@ export function meterSegments(bars) {
   return segments;
 }
 
-const OFFBEAT_PENALTY = Number(process.env.PULSEROOM_OFFBEAT_PENALTY ?? 1.0);
+/** A tuning knob from the environment; a missing or non-numeric value falls back (a NaN here would silently break the meter search). */
+function numberEnv(name, fallback) {
+  const value = Number(process.env[name]);
+  return process.env[name] !== undefined && process.env[name] !== "" && Number.isFinite(value) ? value : fallback;
+}
+
+const OFFBEAT_PENALTY = numberEnv("PULSEROOM_OFFBEAT_PENALTY", 1.0);
 // How much "the accents repeat one bar later" counts (see periodSimilarity in meter-map.mjs).
-const REPEAT_WEIGHT = Number(process.env.PULSEROOM_REPEAT_WEIGHT ?? 0.75);
+const REPEAT_WEIGHT = numberEnv("PULSEROOM_REPEAT_WEIGHT", 0.75);
 
 /** The eighth-pulse parity (0 or 1) where most of the song's bar lines fall, weighted by bar length. */
 export function downbeatParity(bars) {
