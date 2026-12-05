@@ -15,7 +15,7 @@ const GROUPS = [
   ["サーバー：入口と設定", ["server/index.mjs", "server/config.mjs", "server/http.mjs", "server/auth.mjs"]],
   ["サーバー：API（URLごとの窓口）", ["server/routes/"]],
   ["サーバー：保存（曲・ジョブ・音源ファイル）", ["server/store.mjs", "server/mysql-store.mjs", "server/storage.mjs", "server/song-lock.mjs"]],
-  ["サーバー：解析ジョブ", ["server/worker.mjs", "server/analysis-inputs.mjs", "server/audio-envelope.mjs", "server/pcm-bands.mjs", "server/rhythm-analysis.mjs", "server/beat-timing.mjs", "server/tempo-map.mjs", "server/variable-beat-grid.mjs", "server/stats.mjs", "server/chord-", "server/beat-features.mjs", "server/meter-analysis.mjs", "server/meter-map.mjs", "server/pulse-tracker.mjs", "server/tempo-octave.mjs", "server/stem-separation.mjs", "server/auto-stems.mjs", "server/contracts.mjs"]],
+  ["サーバー：解析ジョブ", ["server/worker.mjs", "server/analysis-inputs.mjs", "server/audio-envelope.mjs", "server/pcm-bands.mjs", "server/analyze-pcm.mjs", "server/analysis-worker-entry.mjs", "server/rhythm-analysis.mjs", "server/beat-timing.mjs", "server/tempo-map.mjs", "server/variable-beat-grid.mjs", "server/stats.mjs", "server/chord-", "server/beat-features.mjs", "server/meter-analysis.mjs", "server/meter-map.mjs", "server/pulse-tracker.mjs", "server/tempo-octave.mjs", "server/stem-separation.mjs", "server/auto-stems.mjs", "server/contracts.mjs"]],
   ["サーバー：取り込み", ["server/youtube.mjs", "server/lyrics-align.mjs"]],
   ["サーバー：開発用ツール", ["server/tools/", "scripts/"]],
   ["画面：入口と型", ["src/main.tsx", "src/App.tsx", "src/vite-env.d.ts", "src/domain/"]],
