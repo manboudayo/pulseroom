@@ -45,12 +45,22 @@ export function synthSong(plan, options = {}) {
   const vocal = (when, f, len, a = 0.22) => add(when, (x) => a * (Math.sin(2 * Math.PI * f * x * (1 + 0.004 * Math.sin(2 * Math.PI * 5.5 * x))) + 0.5 * Math.sin(4 * Math.PI * f * x) + 0.3 * Math.sin(6 * Math.PI * f * x)) * Math.min(1, x * 25) * Math.min(1, (len - x) * 20), len);
   const roots = [55, 65.4, 73.4, 49];
   const vr = rng((options.seed ?? 1) + 99);
+  const kimes = new Map((options.kimes ?? []).map((k) => [k.bar, k]));
   for (const bar of bars) {
     const beatSec = 60 / bar.bpm;
+    const kime = kimes.get(bar.index);
     const root = roots[Math.floor(bar.index / 2) % roots.length];
     const sway = () => gauss(r) * jit;
     const when = (beat) => bar.startSec + beat * beatSec + sway() + (beat % 1 >= 0.5 ? swing * beatSec : 0);
     const nb = bar.beats;
+    if (kime) {
+      // the whole band stops and hits together (a kime), possibly a little early/late
+      for (const beat of kime.beats ?? [0]) {
+        const at = bar.startSec + beat * beatSec + (kime.offsetMs ?? 0) / 1000;
+        kick(at, 1.0); snare(at, 0.8); chord(at, roots[Math.floor(bar.index / 2) % roots.length], beatSec * 0.5, 0.3); bass(at, roots[0], beatSec * 0.5, 0.7);
+      }
+      continue;
+    }
     // drums: kick on the bar head and mid-bar, snare on the backbeats; for odd bars the extra beat is a kick
     kick(when(0));
     for (let b = 1; b < nb; b += 1) {
