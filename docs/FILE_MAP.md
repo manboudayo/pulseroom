@@ -41,18 +41,18 @@
 | ファイル | 役割 | 使う | 使われる | 外部 |
 |---|---|---|---|---|
 | `analysis-inputs.mjs` | 解析に使う音源（メイン＋確認済みステム）の選び方と、入力が変わったかの判定 | — | `routes/assets.mjs` `routes/jobs.mjs` `routes/songs.mjs` `worker.mjs` | — |
-| `audio-envelope.mjs` | ffmpeg で音源をデコードし、10msごとのエネルギー列と0.5msごとの細かいエネルギー列を作る | — | `worker.mjs` | `node:child_process` |
+| `audio-envelope.mjs` | ffmpeg で音源をデコードし、10msごとのエネルギー列と0.5msごとの細かいエネルギー列を作る | — | `scripts/check-truth.mjs` `worker.mjs` | `node:child_process` |
 | `auto-stems.mjs` | 自動ステム分離のつなぎ役：分離 → 解析用の音源に変える → 練習用にAACで保存。worker.mjs から runAutoStems を1回呼ぶだけ | `stem-separation.mjs` | `worker.mjs` | `node:child_process` `node:crypto` `node:fs` `node:path` |
 | `beat-features.mjs` | 各パルス（8分音符など）が「小節の頭らしいか」を音から数値にする（低音の立ち上がり・和音の変化・全体の立ち上がり） | `chord-estimation.mjs` `stats.mjs` | `meter-analysis.mjs` | — |
 | `beat-timing.mjs` | サブms精度の拍合わせ（オンセット補正・ロバスト回帰・ノリの分離・厳格判定・テンポ変化の当てはめ） | `stats.mjs` | `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
-| `chord-candidates.mjs` | 解析ジョブ用：メイン音源をデコードしてコード候補（未確定）を作る | `chord-estimation.mjs` | `worker.mjs` | `node:child_process` |
+| `chord-candidates.mjs` | 解析ジョブ用：メイン音源をデコードしてコード候補（未確定）を作る | `chord-estimation.mjs` | `scripts/check-truth.mjs` `worker.mjs` | `node:child_process` |
 | `chord-estimation.mjs` | 音からコードを推定する計算（クロマ → 24種のテンプレート → Viterbi で平滑化） | — | `beat-features.mjs` `chord-candidates.mjs` `tools/chord-eval.mjs` | — |
 | `contracts.mjs` | つなぎ目の約束（データの形）を確かめる関数。サーバーが保存する song.rhythm・拍子表・テンポ表・自動ステムの形をここで1か所に決める | — | `routes/songs.mjs` `worker.mjs` | — |
-| `meter-analysis.mjs` | 拍子タイムテーブルとテンポタイムテーブルを作る（8分音符の拍の列 → 小節の頭らしさ → 拍子の推定） | `beat-features.mjs` `beat-timing.mjs` `meter-map.mjs` `pulse-tracker.mjs` `stats.mjs` | `worker.mjs` | — |
+| `meter-analysis.mjs` | 拍子タイムテーブルとテンポタイムテーブルを作る（8分音符の拍の列 → 小節の頭らしさ → 拍子の推定） | `beat-features.mjs` `beat-timing.mjs` `meter-map.mjs` `pulse-tracker.mjs` `stats.mjs` | `scripts/check-truth.mjs` `worker.mjs` | — |
 | `meter-map.mjs` | パルス列とアクセントから小節の区切りと拍子の時間表を推定する | — | `meter-analysis.mjs` | — |
 | `pcm-bands.mjs` | デコード済みのPCMから、帯域フィルタと10ms/0.5msのエネルギー列を作る（ffmpegなし。ブラウザでもNodeでも同じ結果） | — | — | — |
 | `pulse-tracker.mjs` | テンポが徐々に変わっても拍（パルス）を追いかけて、1つずつの時刻とBPMを出す | — | `meter-analysis.mjs` | — |
-| `rhythm-analysis.mjs` | リズム解析の本体（オンセット検出 → テンポ候補 → 拍グリッド → 10秒検証 → テンポ追従の拍） | `beat-timing.mjs` `stats.mjs` `tempo-map.mjs` `tempo-octave.mjs` `variable-beat-grid.mjs` | `worker.mjs` | — |
+| `rhythm-analysis.mjs` | リズム解析の本体（オンセット検出 → テンポ候補 → 拍グリッド → 10秒検証 → テンポ追従の拍） | `beat-timing.mjs` `stats.mjs` `tempo-map.mjs` `tempo-octave.mjs` `variable-beat-grid.mjs` | `scripts/check-truth.mjs` `worker.mjs` | — |
 | `stats.mjs` | 中央値・パーセンタイルなど、解析で共通に使う統計の小道具 | — | `beat-features.mjs` `beat-timing.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` | — |
 | `stem-separation.mjs` | 自動ステム分離（Demucs）を子プロセスで実行し、パートごとのWAVの場所を返す。PULSEROOM_STEM_SEPARATION=demucs のときだけ使う | — | `auto-stems.mjs` `worker.mjs` | `node:child_process` `node:fs/promises` `node:os` `node:path` |
 | `tempo-map.mjs` | テンポが変わる大まかな区間を見つける（細かい位置は beat-timing.mjs が決め直す） | — | `rhythm-analysis.mjs` | — |
@@ -71,6 +71,7 @@
 
 | ファイル | 役割 | 使う | 使われる | 外部 |
 |---|---|---|---|---|
+| `scripts/check-truth.mjs` | 実音源（WAV）の拍子区間を、利用者が耳で確認した正解と突き合わせる手動回帰チェック（音源はリポジトリに入れない） | `audio-envelope.mjs` `chord-candidates.mjs` `meter-analysis.mjs` `rhythm-analysis.mjs` | — | — |
 | `scripts/file-map.mjs` | docs/FILE_MAP.md（ファイル対応表）を作る。各ファイル1行目の「// [役割]」と import 文から自動生成する | — | — | `node:fs` `node:path` `node:url` |
 | `tools/chord-eval.mjs` | 開発用コマンド：コード推定の正解率を測る（node server/tools/chord-eval.mjs 音源 正解.json） | `chord-estimation.mjs` | — | `node:child_process` `node:fs` `node:path` `node:url` |
 | `tools/synth-song.mjs` | 開発用：拍子とテンポの正解が分かっている合成曲（音声＋正解の時間表）を作る | — | — | `node:fs` `node:path` `node:url` |
